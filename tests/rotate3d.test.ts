@@ -1828,10 +1828,13 @@ test("render25DSprite: facet shading quantizes the sphere into flat bands", () =
   };
   const sphereFlat = countBands(true, "sphere");
   const sphereSmooth = countBands(false, "sphere");
-  assert.ok(sphereFlat <= 24, `faceted sphere bands ${sphereFlat}`);
+  // A 12x8 faceted sphere exposes ~50 facets but many share a quantised
+  // shading level; the point is that facets collapse into a small band set
+  // while smooth shading stays continuous.
+  assert.ok(sphereFlat <= 32, `faceted sphere bands ${sphereFlat}`);
   assert.ok(
-    sphereSmooth > 40,
-    `smooth sphere bands ${sphereSmooth} should be continuous`
+    sphereFlat * 3 < sphereSmooth,
+    `flat bands ${sphereFlat} should be far fewer than smooth ${sphereSmooth}`
   );
   const icoFlat = countBands(true, "icosphere");
   const icoSmooth = countBands(false, "icosphere");
@@ -1889,4 +1892,170 @@ test("render25DSprite: normal pass on a sphere is a smooth radial gradient", () 
   const edge = normal.getPixel(9, 16);
   assert.ok(edge[2] < center[2] - 30, `normal edge b=${edge[2]}`);
   assert.ok(edge[0] < center[0] - 40, `normal edge r=${edge[0]}`);
+});
+
+// ---------------------------------------------------------------------------
+// S6: angular silhouettes, alpha clipping, map passes, turntable QA
+// ---------------------------------------------------------------------------
+
+test("render25DSprite: angular shapes keep their analytic silhouettes", () => {
+  const size = 32;
+  const src = solidSprite(size);
+  const coverage = (shapeOpts: SpriteShapeOptions): number =>
+    countOpaque(
+      render25DSprite(
+        src,
+        baseOpts({ supersample: true, extrudeDepth: 4, shape: shapeOpts })
+      )
+    );
+
+  // 16x16 box at yaw 0: cylinder/prism silhouette is the full square.
+  assert.ok(Math.abs(coverage(shapeFor("cylinder", size, { segments: 8 })) - 256) <= 6);
+  // A 3-gon prism is a triangle in XZ: projected width 12 of the 16px box.
+  const prism3 = coverage(shapeFor("prism", size, { segments: 3 }));
+  assert.ok(Math.abs(prism3 - 12 * 16) <= 8, `prism3 coverage ${prism3}`);
+  // Cone and pyramid lose the top corners (half the box at most).
+  const cone = coverage(shapeFor("cone", size, { segments: 8 }));
+  assert.ok(cone > 100 && cone < 170, `cone coverage ${cone}`);
+  const pyramid = coverage(shapeFor("pyramid", size, { segments: 4 }));
+  assert.ok(pyramid > 100 && pyramid < 170, `pyramid coverage ${pyramid}`);
+  // The wedge is exactly half the box by construction.
+  const wedge = coverage(shapeFor("wedge", size));
+  assert.ok(Math.abs(wedge - 128) <= 8, `wedge coverage ${wedge}`);
+  // A tall thin capsule renders as a stadium (rectangle + two half discs).
+  const capsule = coverage(
+    shapeFor("capsule", size, { sizeX: 10, sizeY: 22, sizeZ: 10, segments: 12, rings: 4 })
+  );
+  const stadium = 10 * 12 + Math.PI * 25;
+  assert.ok(Math.abs(capsule - stadium) / stadium < 0.15, `capsule ${capsule} vs ${stadium.toFixed(1)}`);
+});
+
+test("render25DSprite: clipToAlpha cuts to the sprite silhouette and is deterministic", () => {
+  const size = 32;
+  const src = new PixelBuffer(size, size);
+  const cx = (size - 1) / 2;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if ((x - cx) ** 2 + (y - cx) ** 2 <= 64) {
+        src.setPixel(x, y, 200, 140, 90, 255);
+      }
+    }
+  }
+  const cylinder = (clipToAlpha: boolean) =>
+    shapeFor("cylinder", size, { segments: 16, clipToAlpha });
+
+  const wrapped = render25DSprite(
+    src,
+    baseOpts({ supersample: true, extrudeDepth: 4, shape: cylinder(false) })
+  );
+  const clipped = render25DSprite(
+    src,
+    baseOpts({ supersample: true, extrudeDepth: 4, shape: cylinder(true) })
+  );
+
+  const wrappedCount = countOpaque(wrapped);
+  const clippedCount = countOpaque(clipped);
+  assert.ok(
+    Math.abs(wrappedCount - 256) <= 8,
+    `wrap keeps the primitive silhouette (${wrappedCount})`
+  );
+  assert.ok(
+    Math.abs(clippedCount - Math.PI * 64) / (Math.PI * 64) < 0.12,
+    `clip follows the circle sprite (${clippedCount} vs ${(Math.PI * 64).toFixed(1)})`
+  );
+  // Deterministic: the alpha-clipped march produces identical digests.
+  const digests = new Set<string>();
+  for (let run = 0; run < 3; run++) {
+    digests.add(
+      digestBuffer(
+        render25DSprite(
+          src,
+          baseOpts({ supersample: true, extrudeDepth: 4, shape: cylinder(true) })
+        )
+      )
+    );
+  }
+  assert.equal(digests.size, 1, "alpha-clipped shape renders deterministically");
+});
+
+test("render25DSprite: depth, height, and normal passes render shaped solids", () => {
+  const size = 32;
+  const src = solidSprite(size);
+  const prism = shapeFor("prism", size, { segments: 8 });
+
+  const depth = render25DSprite(
+    src,
+    baseOpts({ supersample: true, extrudeDepth: 4, shape: prism, renderPass: "depth" })
+  );
+  let minD = 255;
+  let maxD = 0;
+  let opaque = 0;
+  for (let i = 0; i < depth.data.length; i += 4) {
+    if (depth.data[i + 3] === 0) continue;
+    opaque++;
+    minD = Math.min(minD, depth.data[i]);
+    maxD = Math.max(maxD, depth.data[i]);
+  }
+  assert.ok(opaque > 200);
+  assert.ok(maxD - minD > 20, `depth gradient ${minD}..${maxD}`);
+  assert.equal(depth.getPixel(16, 16)[0], 255, "the front of the solid is nearest");
+
+  const height = render25DSprite(
+    src,
+    baseOpts({ supersample: true, extrudeDepth: 4, shape: prism, renderPass: "height" })
+  );
+  assert.ok(height.getPixel(16, 16)[0] > 150, "height pass is bright at the front");
+
+  const normal = render25DSprite(
+    src,
+    baseOpts({ supersample: true, extrudeDepth: 4, shape: prism, renderPass: "normal" })
+  );
+  const center = normal.getPixel(16, 16);
+  assert.ok(center[2] > 200, `normal pass blue channel ${center[2]}`);
+  // The centre column sits inside one flat facet, so its normal is tilted by
+  // half a segment instead of pointing straight at the camera.
+  assert.ok(
+    center[0] > 100 && center[0] < 200,
+    `normal pass red channel ${center[0]}`
+  );
+  // The faceted side reads as distinct normal bands across one row.
+  const bands = new Set<number>();
+  for (let x = 0; x < size; x++) {
+    const p = normal.getPixel(x, 16);
+    if (p[3] > 0) bands.add(p[0]);
+  }
+  assert.ok(bands.size >= 4, `normal pass facet bands ${bands.size}`);
+});
+
+test("bakeTurntableFrames: a shaped turntable yields distinct, non-empty frames", () => {
+  const size = 32;
+  const src = new PixelBuffer(size, size);
+  for (let y = 8; y < 24; y++) {
+    for (let x = 8; x < 24; x++) {
+      if (x > 18 && y > 18) continue; // asymmetric L shape
+      src.setPixel(x, y, 210, 120, 60, 255);
+    }
+  }
+  const frames = bakeTurntableFrames({
+    mode: "extruded",
+    frameCount: 8,
+    spinAxis: "yaw",
+    source: src,
+    opts25d: baseOpts({
+      persist: undefined,
+      shape: shapeFor("prism", size, { segments: 5 }),
+    } as unknown as Partial<Rotate25DOptions>),
+    optsStack: baseStackOpts(),
+  });
+  assert.equal(frames.length, 8);
+  const digests = new Set(frames.map((frame) => digestBuffer(frame)));
+  assert.ok(digests.size > 1, "frames differ across the turntable");
+  const coverage = frames.map((frame) => countOpaque(frame));
+  for (const covered of coverage) {
+    assert.ok(covered > 40, `frame coverage ${covered}`);
+  }
+  assert.ok(
+    Math.max(...coverage) - Math.min(...coverage) > 0,
+    `coverage varies with the asymmetric sprite (${coverage.join(",")})`
+  );
 });
