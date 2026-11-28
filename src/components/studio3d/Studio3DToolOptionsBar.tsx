@@ -4,6 +4,7 @@ import {
   type Render3DPass,
   type Rotate3DCameraPreset,
 } from "../../engine/tools/rotate3d";
+import { isFlatShapeKind, spriteShapeLabel } from "../../engine/tools/shapes3d";
 import { useEditorStore, type Studio3DZoom } from "../../store/editorStore";
 import {
   applyStudio3DCameraPreset,
@@ -47,6 +48,31 @@ export function Studio3DToolOptionsBar() {
   return (
     <div className="tool-options-bar">
       <Studio3DModeSwitcher />
+
+      {studio3d.mode === "extruded" && (
+        <>
+          <div className="option-divider" />
+          <div className="options-group">
+            <span className="option-label">Shape</span>
+            <span className="mono-value" title="Sprite-to-3D primitive">
+              {spriteShapeLabel(studio3d.shape)}
+            </span>
+            <button
+              type="button"
+              className={`mini-btn ${studio3d.shapeClipToAlpha ? "active" : ""}`}
+              title="Clip the solid to the sprite alpha (emboss)"
+              disabled={isFlatShapeKind(studio3d.shape)}
+              onClick={() =>
+                patchStudio3D({
+                  shapeClipToAlpha: !studio3d.shapeClipToAlpha,
+                })
+              }
+            >
+              Clip
+            </button>
+          </div>
+        </>
+      )}
 
       <div className="option-divider" />
 

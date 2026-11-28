@@ -1512,6 +1512,25 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.rotate3d-group optgroup {
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.rotate3d-group optgroup option {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-weight: 400;
+}
+
+.rotate3d-group select:disabled,
+.rotate3d-group .mini-btn:disabled,
+.rotate3d-group .icon-action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .rotate3d-grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;

@@ -298,6 +298,207 @@ export const SPRITE_SHAPE_PRESETS: ReadonlyArray<SpriteShapePreset> = [
   },
 ];
 
+/**
+ * Flat `Studio3DState` field names for the shape library. The store keeps the
+ * settings flat (like every other 3D field), the renderer receives them as a
+ * `SpriteShapeOptions` through `spriteShapeOptionsFromStore()`.
+ */
+export interface SpriteShapeStoreFields {
+  shape: SpriteShapeKind;
+  shapeAutoSize: boolean;
+  shapeSizeX: number;
+  shapeSizeY: number;
+  shapeSizeZ: number;
+  shapeSegments: number;
+  shapeRings: number;
+  shapeSubdiv: 0 | 1;
+  shapeApex: "up" | "down";
+  shapeSlope: number;
+  shapeCaps: boolean;
+  shapeFacetShading: boolean;
+  shapeMapping: "wrap" | "decal";
+  shapeClipToAlpha: boolean;
+}
+
+export type SpriteShapeStorePatch = Partial<SpriteShapeStoreFields>;
+
+/** Store defaults: slab keeps today's look until a shape is picked. */
+export const SPRITE_SHAPE_STORE_DEFAULTS: Readonly<SpriteShapeStoreFields> = {
+  shape: "slab",
+  shapeAutoSize: true,
+  shapeSizeX: 0,
+  shapeSizeY: 0,
+  shapeSizeZ: 0,
+  shapeSegments: 12,
+  shapeRings: 8,
+  shapeSubdiv: 0,
+  shapeApex: "up",
+  shapeSlope: 0.5,
+  shapeCaps: true,
+  shapeFacetShading: true,
+  shapeMapping: "wrap",
+  shapeClipToAlpha: false,
+};
+
+function clampSizeField(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return 0; // 0 = auto from the opaque sprite bounds
+  }
+  return clampNum(
+    Math.round(value),
+    SPRITE_SHAPE_MIN_SIZE,
+    SPRITE_SHAPE_MAX_SIZE
+  );
+}
+
+/**
+ * Clamps the shape store fields (sidebar edits, presets, restored snapshots).
+ * Only the keys present in the patch are returned, so a patch never resets
+ * unrelated fields. Sizes keep `0` as "auto".
+ */
+export function clampSpriteShapeFields(
+  patch: SpriteShapeStorePatch
+): SpriteShapeStorePatch {
+  const out: SpriteShapeStorePatch = {};
+  if (patch.shape !== undefined) {
+    out.shape = isSpriteShapeKind(patch.shape) ? patch.shape : "slab";
+  }
+  if (patch.shapeAutoSize !== undefined) {
+    out.shapeAutoSize = patch.shapeAutoSize === true;
+  }
+  if (patch.shapeSizeX !== undefined) out.shapeSizeX = clampSizeField(patch.shapeSizeX);
+  if (patch.shapeSizeY !== undefined) out.shapeSizeY = clampSizeField(patch.shapeSizeY);
+  if (patch.shapeSizeZ !== undefined) out.shapeSizeZ = clampSizeField(patch.shapeSizeZ);
+  if (patch.shapeSegments !== undefined) {
+    out.shapeSegments = clampNum(
+      Math.round(finiteOr(patch.shapeSegments, 12)),
+      SPRITE_SHAPE_MIN_SEGMENTS,
+      SPRITE_SHAPE_MAX_SEGMENTS
+    );
+  }
+  if (patch.shapeRings !== undefined) {
+    out.shapeRings = clampNum(
+      Math.round(finiteOr(patch.shapeRings, 8)),
+      SPRITE_SHAPE_MIN_RINGS,
+      SPRITE_SHAPE_MAX_RINGS
+    );
+  }
+  if (patch.shapeSubdiv !== undefined) {
+    out.shapeSubdiv = patch.shapeSubdiv === 1 ? 1 : 0;
+  }
+  if (patch.shapeApex !== undefined) {
+    out.shapeApex = patch.shapeApex === "down" ? "down" : "up";
+  }
+  if (patch.shapeSlope !== undefined) {
+    out.shapeSlope = clampNum(finiteOr(patch.shapeSlope, 0.5), 0, 1);
+  }
+  if (patch.shapeCaps !== undefined) out.shapeCaps = patch.shapeCaps === true;
+  if (patch.shapeFacetShading !== undefined) {
+    out.shapeFacetShading = patch.shapeFacetShading === true;
+  }
+  if (patch.shapeMapping !== undefined) {
+    out.shapeMapping = patch.shapeMapping === "decal" ? "decal" : "wrap";
+  }
+  if (patch.shapeClipToAlpha !== undefined) {
+    out.shapeClipToAlpha = patch.shapeClipToAlpha === true;
+  }
+  return out;
+}
+
+/**
+ * Maps the flat store fields onto renderer options. Sizes left at `0` stay
+ * auto; the slab keeps `extrudeDepth` as its Size Z alias, exactly as today.
+ */
+export function spriteShapeOptionsFromStore(
+  fields: SpriteShapeStoreFields,
+  extrudeDepth: number
+): Partial<SpriteShapeOptions> {
+  const auto = fields.shapeAutoSize === true;
+  return {
+    kind: fields.shape,
+    sizeX: auto ? 0 : fields.shapeSizeX,
+    sizeY: auto ? 0 : fields.shapeSizeY,
+    sizeZ:
+      fields.shape === "slab"
+        ? extrudeDepth
+        : auto
+          ? 0
+          : fields.shapeSizeZ,
+    segments: fields.shapeSegments,
+    rings: fields.shapeRings,
+    subdiv: fields.shapeSubdiv,
+    apex: fields.shapeApex,
+    slope: fields.shapeSlope,
+    caps: fields.shapeCaps,
+    facetShading: fields.shapeFacetShading,
+    mapping: fields.shapeMapping,
+    clipToAlpha: fields.shapeClipToAlpha,
+  };
+}
+
+/** Inverse of the mapping above, used by presets and restored snapshots. */
+export function spriteShapeStorePatchFromOptions(
+  options: Partial<SpriteShapeOptions>
+): SpriteShapeStorePatch {
+  const patch: SpriteShapeStorePatch = {};
+  if (options.kind !== undefined) patch.shape = options.kind;
+  if (options.sizeX !== undefined) patch.shapeSizeX = options.sizeX;
+  if (options.sizeY !== undefined) patch.shapeSizeY = options.sizeY;
+  if (options.sizeZ !== undefined) patch.shapeSizeZ = options.sizeZ;
+  if (options.segments !== undefined) patch.shapeSegments = options.segments;
+  if (options.rings !== undefined) patch.shapeRings = options.rings;
+  if (options.subdiv !== undefined) patch.shapeSubdiv = options.subdiv;
+  if (options.apex !== undefined) patch.shapeApex = options.apex;
+  if (options.slope !== undefined) patch.shapeSlope = options.slope;
+  if (options.caps !== undefined) patch.shapeCaps = options.caps;
+  if (options.facetShading !== undefined) {
+    patch.shapeFacetShading = options.facetShading;
+  }
+  if (options.mapping !== undefined) patch.shapeMapping = options.mapping;
+  if (options.clipToAlpha !== undefined) {
+    patch.shapeClipToAlpha = options.clipToAlpha;
+  }
+  return clampSpriteShapeFields(patch);
+}
+
+/**
+ * Undo/redo payload for the shape settings: a clamped, self-contained copy of
+ * the fourteen flat fields (restore with `spriteShapeStorePatchFromSnapshot`).
+ */
+export function serializeSpriteShapeStoreState(
+  fields: SpriteShapeStoreFields
+): SpriteShapeStoreFields {
+  return {
+    ...SPRITE_SHAPE_STORE_DEFAULTS,
+    ...clampSpriteShapeFields(fields),
+  };
+}
+
+/** Payload of an undo snapshot as a store patch (clamped again on restore). */
+export function spriteShapeStorePatchFromSnapshot(
+  snapshot: SpriteShapeStoreFields
+): SpriteShapeStorePatch {
+  return clampSpriteShapeFields(serializeSpriteShapeStoreState(snapshot));
+}
+
+/** Catalog entries grouped for the sidebar picker, in catalog order. */
+export interface SpriteShapeGroup {
+  group: "Flat" | "Round" | "Angular";
+  entries: ReadonlyArray<SpriteShapeCatalogEntry>;
+}
+
+export function spriteShapeGroups(): SpriteShapeGroup[] {
+  const groups: Array<"Flat" | "Round" | "Angular"> = [
+    "Flat",
+    "Round",
+    "Angular",
+  ];
+  return groups.map((group) => ({
+    group,
+    entries: SPRITE_SHAPE_CATALOG.filter((entry) => entry.group === group),
+  }));
+}
+
 export function isSpriteShapeKind(value: unknown): value is SpriteShapeKind {
   return (
     typeof value === "string" &&

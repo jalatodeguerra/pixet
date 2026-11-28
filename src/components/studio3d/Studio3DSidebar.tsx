@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Download, Film, Layers, Paintbrush, Plus, RotateCcw, Sparkles } from "lucide-react";
 import { pixelEngine } from "../../engine/document/PixelEngine";
 import type {
@@ -18,7 +18,18 @@ import {
   type TurntablePreset,
 } from "../../engine/tools/rotate3d";
 import {
+  SPRITE_SHAPE_PRESETS,
+  SPRITE_SHAPE_STORE_DEFAULTS,
+  shapeParamFlags,
+  isFlatShapeKind,
+  spriteShapeGroups,
+  spriteShapeStorePatchFromOptions,
+  type SpriteShapeKind,
+} from "../../engine/tools/shapes3d";
+import {
+  serializeStudio3DShapeState,
   useEditorStore,
+  type Studio3DShapeSnapshot,
   type Studio3DPivotMode,
   type Studio3DSourceScope,
 } from "../../store/editorStore";
@@ -41,6 +52,9 @@ const TURNTABLE_PRESET_LIST: readonly TurntablePreset[] = [
   TURNTABLE_PRESETS.sway,
 ];
 
+/** Generated from the catalog so the picker can never drift from the core. */
+const SHAPE_GROUP_LIST = spriteShapeGroups();
+
 const FRAME_COUNT_OPTIONS = [4, 6, 8, 12, 16, 24, 32] as const;
 const RIG_DIRECTION_OPTIONS = [4, 8, 12, 16] as const;
 
@@ -53,6 +67,25 @@ export function Studio3DSidebar() {
   const canvasHeight = useEditorStore((s) => s.canvasHeight);
   const rigVersion = useEditorStore((s) => s.rigVersion);
   void rigVersion;
+  const restoreStudio3DShape = useEditorStore((s) => s.restoreStudio3DShape);
+
+  // Shape settings are session state, so their undo payload is the serialized
+  // fourteen-field snapshot (see serializeStudio3DShapeState in the store).
+  const [shapeUndo, setShapeUndo] = useState<Studio3DShapeSnapshot | null>(null);
+  const patchShape = (patch: Parameters<typeof patchStudio3D>[0]) => {
+    setShapeUndo(serializeStudio3DShapeState(studio3d));
+    patchStudio3D(patch);
+  };
+
+  const shapeFlags = shapeParamFlags(studio3d.shape);
+  const shapeIsFlat = isFlatShapeKind(studio3d.shape);
+  // Flat kinds are decal-only internally, so their side pickers stay live.
+  const effectiveShapeMapping: "wrap" | "decal" = shapeIsFlat
+    ? "decal"
+    : studio3d.shapeMapping;
+  const sidePickersActive =
+    studio3d.mode !== "extruded" ||
+    (shapeFlags.sideSources && effectiveShapeMapping === "decal");
 
   const allRasterLayers = useMemo(
     () => layers.filter((l) => l.kind === "raster"),
@@ -178,11 +211,20 @@ export function Studio3DSidebar() {
                   className="rotate3d-color-input"
                   value={studio3d.sideColorHex}
                   title="Solid Side Color"
+                  disabled={!sidePickersActive}
                   onChange={(e) =>
                     patchStudio3D({ sideColorHex: e.target.value })
                   }
                 />
               </div>
+
+              {!sidePickersActive && (
+                <div className="mode-hint" style={{ marginBottom: 4 }}>
+                  Side layers only apply to axis-aligned decal faces (slab,
+                  card, prism, wedge, pyramid, cylinder caps). Round wrap-skinned
+                  bodies take their sides from the mapped texel.
+                </div>
+              )}
 
               {(
                 [
@@ -240,6 +282,7 @@ export function Studio3DSidebar() {
                     <select
                       className="palette-select"
                       style={{ flex: 1, minWidth: 0 }}
+                      disabled={!sidePickersActive}
                       value={side.value}
                       onChange={(e) =>
                         patchStudio3D({ [side.field]: e.target.value })
@@ -261,6 +304,7 @@ export function Studio3DSidebar() {
                       type="button"
                       className="icon-action-btn"
                       title={`Create new ${side.label} side layer`}
+                      disabled={!sidePickersActive}
                       onClick={() => createCustom3DFaceLayerAction(side.key)}
                     >
                       <Plus size={11} />
@@ -270,6 +314,7 @@ export function Studio3DSidebar() {
                         type="button"
                         className="icon-action-btn"
                         title={`Paint ${side.label} layer in Draw mode`}
+                        disabled={!sidePickersActive}
                         onClick={() => editCustom3DFaceLayerAction(side.value)}
                       >
                         <Paintbrush size={11} />
@@ -509,67 +554,388 @@ export function Studio3DSidebar() {
           )}
         </div>
 
-        {/* Group 3: Extrusion / Stack */}
+        {/* Group 3: Shape & Extrusion / Stack */}
         {studio3d.mode !== "rig" && (
           <div className="rotate3d-group">
             <div className="rotate3d-group-title">
-              {studio3d.mode === "extruded" ? "Extrusion" : "Sprite Stack"}
+              <span>
+                {studio3d.mode === "extruded"
+                  ? "Shape & Extrusion"
+                  : "Sprite Stack"}
+              </span>
+              {studio3d.mode === "extruded" && (
+                <button
+                  type="button"
+                  className="icon-action-btn"
+                  title="Undo last shape change"
+                  disabled={!shapeUndo}
+                  onClick={() => {
+                    if (!shapeUndo) return;
+                    restoreStudio3DShape(shapeUndo);
+                    setShapeUndo(null);
+                  }}
+                >
+                  <RotateCcw size={10} />
+                </button>
+              )}
             </div>
 
             {studio3d.mode === "extruded" ? (
               <>
                 <label className="modal-field">
-                  <span>Depth Profile</span>
+                  <span>Primitive</span>
                   <select
                     className="palette-select"
-                    value={studio3d.depthProfile}
+                    value={studio3d.shape}
                     onChange={(e) =>
-                      patchStudio3D({
-                        depthProfile: e.target.value as DepthProfile,
-                      })
+                      patchShape({ shape: e.target.value as SpriteShapeKind })
                     }
                   >
-                    <option value="slab">Slab</option>
-                    <option value="bevel">Bevel</option>
-                    <option value="pillow">Pillow</option>
-                    <option value="heightmap">Height-Map</option>
+                    {SHAPE_GROUP_LIST.map((group) => (
+                      <optgroup key={group.group} label={group.group}>
+                        {group.entries.map((entry) => (
+                          <option key={entry.kind} value={entry.kind}>
+                            {entry.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
                   </select>
                 </label>
 
-                <label className="rotate3d-slider-row">
-                  <span>Thickness</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={16}
-                    step={1}
-                    value={studio3d.extrudeDepth}
-                    onChange={(e) =>
-                      patchStudio3D({ extrudeDepth: Number(e.target.value) })
-                    }
-                  />
-                  <span className="rotate3d-val">{studio3d.extrudeDepth}px</span>
-                </label>
-
-                {studio3d.depthProfile === "heightmap" && (
-                  <label className="modal-field">
-                    <span>Height-Map Layer</span>
-                    <select
-                      className="palette-select"
-                      value={studio3d.heightMapLayerId}
-                      onChange={(e) =>
-                        patchStudio3D({ heightMapLayerId: e.target.value })
+                <div className="rotate3d-btn-row">
+                  {SPRITE_SHAPE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="mini-btn"
+                      title={`Apply preset: ${preset.label}`}
+                      onClick={() =>
+                        patchShape(
+                          spriteShapeStorePatchFromOptions({
+                            kind: preset.kind,
+                            ...preset.options,
+                          })
+                        )
                       }
                     >
-                      <option value="">None (Uniform Slab)</option>
-                      {allRasterLayers.map((layer) => (
-                        <option key={layer.id} value={layer.id}>
-                          {layer.name}
-                          {layer.visible ? "" : " (hidden)"}
-                        </option>
-                      ))}
+                      {preset.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="mini-btn"
+                    title="Reset shape settings to defaults"
+                    onClick={() => patchShape({ ...SPRITE_SHAPE_STORE_DEFAULTS })}
+                  >
+                    Reset
+                  </button>
+                </div>
+
+                {shapeFlags.size && (
+                  <label className="modal-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={studio3d.shapeAutoSize}
+                      onChange={(e) => {
+                        const on = e.target.checked;
+                        patchShape(
+                          on
+                            ? { shapeAutoSize: true }
+                            : {
+                                shapeAutoSize: false,
+                                shapeSizeX:
+                                  studio3d.shapeSizeX > 0
+                                    ? studio3d.shapeSizeX
+                                    : 16,
+                                shapeSizeY:
+                                  studio3d.shapeSizeY > 0
+                                    ? studio3d.shapeSizeY
+                                    : 16,
+                                shapeSizeZ:
+                                  studio3d.shapeSizeZ > 0
+                                    ? studio3d.shapeSizeZ
+                                    : Math.max(1, studio3d.extrudeDepth),
+                              }
+                        );
+                      }}
+                    />
+                    <span>Auto Size from Sprite</span>
+                  </label>
+                )}
+
+                {shapeFlags.size && (
+                  <>
+                    <label className="rotate3d-slider-row">
+                      <span>Size X</span>
+                      <input
+                        type="range"
+                        min={1}
+                        max={96}
+                        step={1}
+                        disabled={studio3d.shapeAutoSize}
+                        value={studio3d.shapeAutoSize ? 16 : studio3d.shapeSizeX}
+                        onChange={(e) =>
+                          patchShape({ shapeSizeX: Number(e.target.value) })
+                        }
+                      />
+                      <span className="rotate3d-val">
+                        {studio3d.shapeAutoSize ? "auto" : `${studio3d.shapeSizeX}px`}
+                      </span>
+                    </label>
+
+                    <label className="rotate3d-slider-row">
+                      <span>Size Y</span>
+                      <input
+                        type="range"
+                        min={1}
+                        max={96}
+                        step={1}
+                        disabled={studio3d.shapeAutoSize}
+                        value={studio3d.shapeAutoSize ? 16 : studio3d.shapeSizeY}
+                        onChange={(e) =>
+                          patchShape({ shapeSizeY: Number(e.target.value) })
+                        }
+                      />
+                      <span className="rotate3d-val">
+                        {studio3d.shapeAutoSize ? "auto" : `${studio3d.shapeSizeY}px`}
+                      </span>
+                    </label>
+
+                    {!shapeIsFlat && (
+                      <label className="rotate3d-slider-row">
+                        <span>Size Z</span>
+                        <input
+                          type="range"
+                          min={1}
+                          max={96}
+                          step={1}
+                          disabled={studio3d.shapeAutoSize}
+                          value={studio3d.shapeAutoSize ? 16 : studio3d.shapeSizeZ}
+                          onChange={(e) =>
+                            patchShape({ shapeSizeZ: Number(e.target.value) })
+                          }
+                        />
+                        <span className="rotate3d-val">
+                          {studio3d.shapeAutoSize ? "auto" : `${studio3d.shapeSizeZ}px`}
+                        </span>
+                      </label>
+                    )}
+                  </>
+                )}
+
+                {shapeFlags.segments && (
+                  <label className="rotate3d-slider-row">
+                    <span>Segments</span>
+                    <input
+                      type="range"
+                      min={3}
+                      max={24}
+                      step={1}
+                      value={studio3d.shapeSegments}
+                      onChange={(e) =>
+                        patchShape({ shapeSegments: Number(e.target.value) })
+                      }
+                    />
+                    <span className="rotate3d-val">{studio3d.shapeSegments}</span>
+                  </label>
+                )}
+
+                {shapeFlags.rings && (
+                  <label className="rotate3d-slider-row">
+                    <span>Rings</span>
+                    <input
+                      type="range"
+                      min={2}
+                      max={16}
+                      step={1}
+                      value={studio3d.shapeRings}
+                      onChange={(e) =>
+                        patchShape({ shapeRings: Number(e.target.value) })
+                      }
+                    />
+                    <span className="rotate3d-val">{studio3d.shapeRings}</span>
+                  </label>
+                )}
+
+                {shapeFlags.subdiv && (
+                  <div className="rotate3d-btn-row">
+                    {([0, 1] as const).map((subdiv) => (
+                      <button
+                        key={subdiv}
+                        type="button"
+                        className={`mini-btn ${studio3d.shapeSubdiv === subdiv ? "active" : ""}`}
+                        onClick={() => patchShape({ shapeSubdiv: subdiv })}
+                      >
+                        Subdiv {subdiv}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {shapeFlags.apex && (
+                  <div className="rotate3d-btn-row">
+                    {(["up", "down"] as const).map((apex) => (
+                      <button
+                        key={apex}
+                        type="button"
+                        className={`mini-btn ${studio3d.shapeApex === apex ? "active" : ""}`}
+                        onClick={() => patchShape({ shapeApex: apex })}
+                      >
+                        Apex {apex === "up" ? "Up" : "Down"}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {shapeFlags.slope && (
+                  <label className="rotate3d-slider-row">
+                    <span>Slope</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={Math.round(studio3d.shapeSlope * 100)}
+                      onChange={(e) =>
+                        patchShape({ shapeSlope: Number(e.target.value) / 100 })
+                      }
+                    />
+                    <span className="rotate3d-val">
+                      {Math.round(studio3d.shapeSlope * 100)}%
+                    </span>
+                  </label>
+                )}
+
+                {shapeFlags.caps && (
+                  <label className="modal-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={studio3d.shapeCaps}
+                      onChange={(e) =>
+                        patchShape({ shapeCaps: e.target.checked })
+                      }
+                    />
+                    <span>Caps</span>
+                  </label>
+                )}
+
+                {!shapeIsFlat &&
+                  studio3d.shape !== "icosphere" &&
+                  studio3d.shape !== "wedge" && (
+                    <label className="modal-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={studio3d.shapeFacetShading}
+                        onChange={(e) =>
+                          patchShape({ shapeFacetShading: e.target.checked })
+                        }
+                      />
+                      <span>Flat Facets</span>
+                    </label>
+                  )}
+
+                {shapeFlags.mapping && (
+                  <label className="modal-field">
+                    <span>Mapping</span>
+                    <select
+                      className="palette-select"
+                      disabled={shapeIsFlat}
+                      value={effectiveShapeMapping}
+                      onChange={(e) =>
+                        patchShape({
+                          shapeMapping: e.target.value as "wrap" | "decal",
+                        })
+                      }
+                    >
+                      <option value="wrap">Wrap Skin</option>
+                      <option value="decal">Decal (Projected)</option>
                     </select>
                   </label>
+                )}
+
+                {!shapeIsFlat && (
+                  <label className="modal-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={studio3d.shapeClipToAlpha}
+                      onChange={(e) =>
+                        patchShape({ shapeClipToAlpha: e.target.checked })
+                      }
+                    />
+                    <span>Clip to Alpha (Emboss)</span>
+                  </label>
+                )}
+
+                {studio3d.shape !== "slab" && (
+                  <div className="mode-hint">
+                    Texel density stays 1:1 with the sprite (nearest texel).
+                    {effectiveShapeMapping === "wrap"
+                      ? " Wrap skins the whole primitive; transparent margins are backfilled."
+                      : " Decal projects the sprite flat onto the solid."}
+                    {!sidePickersActive &&
+                      " Custom side layers are ignored on round bodies."}
+                  </div>
+                )}
+
+                {studio3d.shape === "slab" && (
+                  <>
+                    <label className="modal-field">
+                      <span>Depth Profile</span>
+                      <select
+                        className="palette-select"
+                        value={studio3d.depthProfile}
+                        onChange={(e) =>
+                          patchStudio3D({
+                            depthProfile: e.target.value as DepthProfile,
+                          })
+                        }
+                      >
+                        <option value="slab">Slab</option>
+                        <option value="bevel">Bevel</option>
+                        <option value="pillow">Pillow</option>
+                        <option value="heightmap">Height-Map</option>
+                      </select>
+                    </label>
+
+                    <label className="rotate3d-slider-row">
+                      <span>Thickness</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={16}
+                        step={1}
+                        value={studio3d.extrudeDepth}
+                        onChange={(e) =>
+                          patchStudio3D({ extrudeDepth: Number(e.target.value) })
+                        }
+                      />
+                      <span className="rotate3d-val">
+                        {studio3d.extrudeDepth}px
+                      </span>
+                    </label>
+
+                    {studio3d.depthProfile === "heightmap" && (
+                      <label className="modal-field">
+                        <span>Height-Map Layer</span>
+                        <select
+                          className="palette-select"
+                          value={studio3d.heightMapLayerId}
+                          onChange={(e) =>
+                            patchStudio3D({ heightMapLayerId: e.target.value })
+                          }
+                        >
+                          <option value="">None (Uniform Slab)</option>
+                          {allRasterLayers.map((layer) => (
+                            <option key={layer.id} value={layer.id}>
+                              {layer.name}
+                              {layer.visible ? "" : " (hidden)"}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </>
                 )}
               </>
             ) : (

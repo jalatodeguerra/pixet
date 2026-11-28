@@ -12,6 +12,7 @@ import {
   projectScenePoint,
   type Scene3DCamera,
 } from "../../engine/tools/scene3d";
+import { spriteShapeLabel } from "../../engine/tools/shapes3d";
 import { useEditorStore, type Studio3DZoom } from "../../store/editorStore";
 import {
   collectStudio3DSources,
@@ -406,10 +407,17 @@ export function Studio3DViewport() {
         }
       }
 
+      // Shape depth drives the floor shadow: Size Z, or the slab thickness.
+      const shapeDepth =
+        studio3d.mode === "extruded" &&
+        studio3d.shape !== "slab" &&
+        !studio3d.shapeAutoSize
+          ? studio3d.shapeSizeZ
+          : studio3d.extrudeDepth;
       const shadowPts = buildFloorShadowEllipse(
         cam,
         canvasWidth * 0.28,
-        Math.max(4, studio3d.extrudeDepth * 0.6 + canvasWidth * 0.16)
+        Math.max(4, shapeDepth * 0.6 + canvasWidth * 0.16)
       );
       if (shadowPts.length > 2) {
         ctx.beginPath();
@@ -628,7 +636,9 @@ export function Studio3DViewport() {
       ? "Rig 3D"
       : studio3d.mode === "stack"
         ? "Sprite Stack"
-        : "2.5D Extruded";
+        : studio3d.shape !== "slab"
+          ? `2.5D ${spriteShapeLabel(studio3d.shape)}`
+          : "2.5D Extruded";
   const gridLabel =
     studio3d.gridMode === "isometric"
       ? "Isometric Grid"

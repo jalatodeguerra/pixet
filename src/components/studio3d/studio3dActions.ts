@@ -27,6 +27,13 @@ import {
 } from "../../engine/tools/rotate3d";
 import type { Scene3DGridMode } from "../../engine/tools/scene3d";
 import {
+  normalizeSpriteShape,
+  spriteShapeOptionsFromStore,
+  type SpriteOpaqueBox,
+  type SpriteShapeFormat,
+  type SpriteShapeOptions,
+} from "../../engine/tools/shapes3d";
+import {
   isLayerEffectivelyLocked,
   type Studio3DState,
   useEditorStore,
@@ -232,6 +239,45 @@ export function buildStudio3DCleanup(
     fillHoles: s.fillHoles,
     preserveOutline: false,
   };
+}
+
+/** Tight opaque box of a sprite, in sprite pixels (shape auto-size input). */
+export function computeOpaqueSpriteBox(buf: PixelBuffer): SpriteOpaqueBox {
+  const w = buf.width;
+  const h = buf.height;
+  const data = buf.data;
+  let minU = w;
+  let maxU = -1;
+  let minV = h;
+  let maxV = -1;
+  for (let v = 0; v < h; v++) {
+    const row = v * w;
+    for (let u = 0; u < w; u++) {
+      if (data[(row + u) * 4 + 3] > 0) {
+        if (u < minU) minU = u;
+        if (u > maxU) maxU = u;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      }
+    }
+  }
+  return { minU, maxU, minV, maxV };
+}
+
+/**
+ * Maps `Studio3DState` shape fields onto `Rotate25DOptions.shape`. Clamping and
+ * auto-size resolution both happen inside `normalizeSpriteShape()`.
+ */
+export function buildShapeOptionsFromState(
+  s: Studio3DState,
+  format: SpriteShapeFormat,
+  opaque: SpriteOpaqueBox
+): SpriteShapeOptions {
+  return normalizeSpriteShape(
+    spriteShapeOptionsFromStore(s, s.extrudeDepth),
+    opaque,
+    format
+  );
 }
 
 export function computeStudio3DAngles(s: Studio3DState): {
@@ -478,6 +524,11 @@ export function renderStudio3DPreviewBuffer(
     depthInvert: s.depthInvert,
     backSource: backSrc,
     mirrorBack: s.backFaceChoice === "mirror",
+    shape: buildShapeOptionsFromState(
+      s,
+      { width: canvasWidth, height: canvasHeight },
+      computeOpaqueSpriteBox(src)
+    ),
     leftSideSource: sources.leftSideBuffer,
     rightSideSource: sources.rightSideBuffer,
     topSideSource: sources.topSideBuffer,
@@ -714,6 +765,11 @@ export function bakeStudio3DTurntableAction(): void {
     rimStrength: s.rimStrength,
     backSource: sources.backSourceBuffer,
     mirrorBack: s.backFaceChoice === "mirror",
+    shape: buildShapeOptionsFromState(
+      s,
+      { width: state.canvasWidth, height: state.canvasHeight },
+      computeOpaqueSpriteBox(sources.singleSource)
+    ),
     leftSideSource: sources.leftSideBuffer,
     rightSideSource: sources.rightSideBuffer,
     topSideSource: sources.topSideBuffer,

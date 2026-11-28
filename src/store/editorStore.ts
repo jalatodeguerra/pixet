@@ -75,12 +75,20 @@ import type {
   SpinAxis,
   TurntableEasing,
 } from "../engine/tools/rotate3d.ts";
+import type { SpriteShapeKind } from "../engine/tools/shapes3d.ts";
 import type {
   DepthMapMode,
   HeightMapSource,
   NormalConvention,
 } from "../engine/gamedev/pbrMaps.ts";
 import type { Scene3DGridMode } from "../engine/tools/scene3d.ts";
+import {
+  SPRITE_SHAPE_STORE_DEFAULTS,
+  clampSpriteShapeFields,
+  serializeSpriteShapeStoreState,
+  spriteShapeStorePatchFromSnapshot,
+  type SpriteShapeStoreFields,
+} from "../engine/tools/shapes3d.ts";
 import type { RigTurntableMode } from "../engine/rig/export/bake.ts";
 import { stepZoom } from "../engine/ui/zoom.ts";
 import type {
@@ -316,6 +324,21 @@ export interface Studio3DState {
   depthProfile: DepthProfile;
   extrudeDepth: number;
   heightMapLayerId: string;
+  /** Sprite-to-3D shape library (S0-S4 engine, these are the UI fields). */
+  shape: SpriteShapeKind;
+  shapeAutoSize: boolean;
+  shapeSizeX: number;
+  shapeSizeY: number;
+  shapeSizeZ: number;
+  shapeSegments: number;
+  shapeRings: number;
+  shapeSubdiv: 0 | 1;
+  shapeApex: "up" | "down";
+  shapeSlope: number;
+  shapeCaps: boolean;
+  shapeFacetShading: boolean;
+  shapeMapping: "wrap" | "decal";
+  shapeClipToAlpha: boolean;
   stackPitchDeg: number;
   sliceSpacing: number;
   sliceThickness: number;
@@ -411,6 +434,7 @@ const DEFAULT_STUDIO3D_STATE: Studio3DState = {
   depthProfile: "slab",
   extrudeDepth: 4,
   heightMapLayerId: "",
+  ...SPRITE_SHAPE_STORE_DEFAULTS,
   stackPitchDeg: 42,
   sliceSpacing: 1.5,
   sliceThickness: 1,
@@ -471,6 +495,19 @@ const DEFAULT_STUDIO3D_STATE: Studio3DState = {
   depthMode: "volume",
   depthInvert: false,
 };
+/**
+ * Undo payload for the sprite-to-3D shape settings. `Studio3DState` is session
+ * state (never written to project files), so a shape edit is only undoable if
+ * the caller snapshots these fourteen flat fields first.
+ */
+export type Studio3DShapeSnapshot = SpriteShapeStoreFields;
+
+export function serializeStudio3DShapeState(
+  s: Studio3DState
+): Studio3DShapeSnapshot {
+  return serializeSpriteShapeStoreState(s);
+}
+
 export type TileMode = "map" | "tile";
 export interface TileBrushSelection {
   tilesetIndex: number;
@@ -866,6 +903,8 @@ interface EditorState {
 
   setWorkspaceMode: (mode: WorkspaceMode) => void;
   patchStudio3D: (patch: Partial<Studio3DState>) => void;
+  /** Restores a shape snapshot (undo/redo of the shape group). */
+  restoreStudio3DShape: (snapshot: Studio3DShapeSnapshot) => void;
   resetStudio3DCamera: () => void;
   bumpModel3DVersion: () => void;
   patchNodesUi: (patch: Partial<NodesUiState>) => void;
@@ -1611,6 +1650,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   patchStudio3D: (patch) =>
     set((s) => {
       const next = { ...s.studio3d, ...patch };
+      // Shape fields are clamped at the single store entry point (S5); the
+      // renderer's normalizeSpriteShape() then resolves auto sizes.
+      const shapePatch = clampSpriteShapeFields(patch);
+      if (Object.keys(shapePatch).length > 0) {
+        Object.assign(next, shapePatch);
+      }
       // Painting needs a textured view: Solid would hide every stroke.
       if (
         next.workspaceKind === "lowpoly3d" &&
@@ -1621,6 +1666,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
       return { studio3d: next };
     }),
+  restoreStudio3DShape: (snapshot) =>
+    set((s) => ({
+      studio3d: {
+        ...s.studio3d,
+        ...spriteShapeStorePatchFromSnapshot(snapshot),
+      },
+    })),
   bumpModel3DVersion: () =>
     set((s) => ({ model3dVersion: s.model3dVersion + 1 })),
   patchNodesUi: (patch) =>
