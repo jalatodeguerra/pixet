@@ -1065,7 +1065,13 @@ export function render25DSprite(
   ): ShapeHitData => {
     const surf = surface;
     if (!surf) return shapeHitData;
-    surf.normalAt(shapeX, shapeY, shapeZ, shapeNormalOut);
+    // Normal-map passes use the interpolated normal so the map stays smooth
+    // even when the lit pass is flat-shaded.
+    if (renderPass === "normal") {
+      surf.smoothNormalAt(shapeX, shapeY, shapeZ, shapeNormalOut);
+    } else {
+      surf.normalAt(shapeX, shapeY, shapeZ, shapeNormalOut);
+    }
     shapeHitData.nx = shapeNormalOut[0];
     shapeHitData.ny = shapeNormalOut[1];
     shapeHitData.nz = shapeNormalOut[2];

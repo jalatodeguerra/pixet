@@ -1705,3 +1705,188 @@ test("render25DSprite: autoFitBounds keeps a 45° card inside the canvas", () =>
   }
   assert.ok(countOpaque(fitted) > 100);
 });
+
+// ---------------------------------------------------------------------------
+// S2: round shapes (sphere / ellipsoid / icosphere)
+// ---------------------------------------------------------------------------
+
+test("render25DSprite: sphere silhouette area stays a constant disk while orbiting", () => {
+  const size = 32;
+  const src = solidSprite(size);
+  const sphere = shapeFor("sphere", size, { segments: 12, rings: 8 });
+  const expected = Math.PI * 8 * 8;
+  const counts: number[] = [];
+  for (const yawDeg of [0, 45, 90, 135, 180]) {
+    const out = render25DSprite(
+      src,
+      baseOpts({ supersample: true, extrudeDepth: 4, yawDeg, shape: sphere })
+    );
+    const covered = countOpaque(out);
+    counts.push(covered);
+    assert.ok(
+      Math.abs(covered - expected) / expected < 0.12,
+      `yaw ${yawDeg}: coverage ${covered} vs π r² ${expected.toFixed(1)}`
+    );
+  }
+  const min = Math.min(...counts);
+  const max = Math.max(...counts);
+  assert.ok(max - min <= 3, `coverage varies while orbiting: ${counts.join(",")}`);
+});
+
+test("render25DSprite: sphere has no interior gaps at grazing yaw and pitch", () => {
+  const size = 32;
+  const src = solidSprite(size);
+  const sphere = shapeFor("sphere", size, { segments: 10, rings: 6 });
+  for (const view of [
+    { yawDeg: 85 },
+    { yawDeg: -85 },
+    { pitchDeg: 85 },
+    { pitchDeg: -85 },
+  ]) {
+    const out = render25DSprite(
+      src,
+      baseOpts({ supersample: true, extrudeDepth: 4, shape: sphere, ...view })
+    );
+    assert.ok(countOpaque(out) > 150, `${JSON.stringify(view)} renders a body`);
+    for (let y = 0; y < size; y++) {
+      let count = 0;
+      let minX = size;
+      let maxX = -1;
+      for (let x = 0; x < size; x++) {
+        if (out.getPixel(x, y)[3] > 0) {
+          count++;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+      }
+      if (count === 0) continue;
+      assert.equal(
+        count,
+        maxX - minX + 1,
+        `${JSON.stringify(view)} row ${y} has an interior gap`
+      );
+    }
+  }
+});
+
+test("render25DSprite: ellipsoid with ry > rx renders taller than wide", () => {
+  const size = 32;
+  const src = solidSprite(size);
+  const out = render25DSprite(
+    src,
+    baseOpts({
+      supersample: true,
+      extrudeDepth: 4,
+      shape: shapeFor("ellipsoid", size, {
+        sizeX: 12,
+        sizeY: 26,
+        sizeZ: 8,
+        segments: 12,
+        rings: 8,
+      }),
+    })
+  );
+  let minX = size;
+  let maxX = -1;
+  let minY = size;
+  let maxY = -1;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (out.getPixel(x, y)[3] === 0) continue;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+  }
+  const width = maxX - minX + 1;
+  const height = maxY - minY + 1;
+  assert.ok(height > width + 8, `ellipsoid ${width}x${height} should be tall`);
+});
+
+test("render25DSprite: facet shading quantizes the sphere into flat bands", () => {
+  const size = 32;
+  const src = solidSprite(size, [200, 200, 200, 255]);
+  const countBands = (facetShading: boolean, kind: "sphere" | "icosphere") => {
+    const out = render25DSprite(src, {
+      ...baseOpts({
+        directionalLighting: true,
+        lightAzimuthDeg: -35,
+        lightElevationDeg: 45,
+        ambient: 0.25,
+        shape:
+          kind === "sphere"
+            ? shapeFor("sphere", size, { segments: 12, rings: 8, facetShading })
+            : shapeFor("icosphere", size, { subdiv: 0, facetShading }),
+      }),
+    });
+    const bands = new Set<number>();
+    for (let i = 0; i < out.data.length; i += 4) {
+      if (out.data[i + 3] > 0) bands.add(out.data[i]);
+    }
+    return bands.size;
+  };
+  const sphereFlat = countBands(true, "sphere");
+  const sphereSmooth = countBands(false, "sphere");
+  assert.ok(sphereFlat <= 24, `faceted sphere bands ${sphereFlat}`);
+  assert.ok(
+    sphereSmooth > 40,
+    `smooth sphere bands ${sphereSmooth} should be continuous`
+  );
+  const icoFlat = countBands(true, "icosphere");
+  const icoSmooth = countBands(false, "icosphere");
+  assert.ok(icoFlat <= 20, `faceted icosphere bands ${icoFlat}`);
+  assert.ok(icoSmooth > 40, `smooth icosphere bands ${icoSmooth}`);
+});
+
+test("render25DSprite: wrap seam sits behind the camera with no dark column", () => {
+  const size = 32;
+  const twoTone = new PixelBuffer(size, size);
+  const q = Math.floor(size / 4);
+  for (let y = q; y < size - q; y++) {
+    for (let x = q; x < size - q; x++) {
+      const left = x < size / 2;
+      twoTone.setPixel(x, y, left ? 220 : 40, 40, left ? 40 : 220, 255);
+    }
+  }
+  const sphere = shapeFor("sphere", size, { segments: 12, rings: 8 });
+  const front = render25DSprite(
+    twoTone,
+    baseOpts({ supersample: true, extrudeDepth: 4, shape: sphere })
+  );
+  const seamView = render25DSprite(
+    twoTone,
+    baseOpts({ supersample: true, extrudeDepth: 4, yawDeg: 180, shape: sphere })
+  );
+  assert.equal(countOpaque(seamView), countOpaque(front));
+  for (let y = 0; y < size; y++) {
+    const p = seamView.getPixel(15, y);
+    if (p[3] === 0) continue;
+    assert.ok(
+      p[0] + p[1] + p[2] > 120,
+      `seam column row ${y} is not dark (${p.join(",")})`
+    );
+  }
+});
+
+test("render25DSprite: normal pass on a sphere is a smooth radial gradient", () => {
+  const size = 32;
+  const src = solidSprite(size);
+  const sphere = shapeFor("sphere", size, {
+    segments: 12,
+    rings: 8,
+    facetShading: false,
+  });
+  const normal = render25DSprite(
+    src,
+    baseOpts({ supersample: true, extrudeDepth: 4, shape: sphere, renderPass: "normal" })
+  );
+  const center = normal.getPixel(16, 16);
+  assert.ok(Math.abs(center[0] - 128) <= 12, `normal center r=${center[0]}`);
+  assert.ok(Math.abs(center[1] - 128) <= 12, `normal center g=${center[1]}`);
+  assert.ok(center[2] >= 240, `normal center b=${center[2]}`);
+  // Towards the silhouette the normal tilts away from the viewer (blue drops).
+  const edge = normal.getPixel(9, 16);
+  assert.ok(edge[2] < center[2] - 30, `normal edge b=${edge[2]}`);
+  assert.ok(edge[0] < center[0] - 40, `normal edge r=${edge[0]}`);
+});

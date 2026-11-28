@@ -148,6 +148,13 @@ export interface ShapeSurface {
   faceNormal(face: number, out: [number, number, number]): void;
   /** Smooth normal when `facetShading === false`; facet normal otherwise. */
   normalAt(x: number, y: number, z: number, out: [number, number, number]): void;
+  /** Interpolated normal, ignoring facet quantisation (used by normal passes). */
+  smoothNormalAt(
+    x: number,
+    y: number,
+    z: number,
+    out: [number, number, number]
+  ): void;
   /** Sprite texel coordinates for `mapping === "wrap"`; null for decal shapes. */
   surfaceUv(x: number, y: number, z: number): [number, number] | null;
   faceRegion(face: number): SurfaceRegion;
@@ -711,6 +718,7 @@ function convexFromPlanes(
     faceAt,
     faceNormal,
     normalAt,
+    smoothNormalAt: normalAt,
     surfaceUv,
     faceRegion,
   };
@@ -908,6 +916,7 @@ function ellipsoidSurface(
       }
       faceNormal(facetIndexAt(x, y, z), out);
     },
+    smoothNormalAt: smoothNormal,
     surfaceUv,
     faceRegion: () => "side",
   };
@@ -1102,6 +1111,7 @@ function capsuleSurface(
       }
       faceNormal(facetIndexAt(x, y, z), out);
     },
+    smoothNormalAt: capsuleNormal,
     surfaceUv,
     faceRegion: () => "side",
   };
@@ -1311,6 +1321,7 @@ function icosahedronSurface(
   ry: number,
   rz: number,
   subdiv: 0 | 1,
+  facetShading: boolean,
   ctx: SurfaceContext
 ): ShapeSurface {
   const t = (1 + Math.sqrt(5)) / 2;
@@ -1468,7 +1479,51 @@ function icosahedronSurface(
     });
   }
 
-  return convexFromPlanes("icosphere", faces, makeBounds(rx, ry, rz), ctx);
+  const solid = convexFromPlanes(
+    "icosphere",
+    faces,
+    makeBounds(rx, ry, rz),
+    ctx
+  );
+  if (facetShading) return solid;
+  // Smooth shading: interpolate the ellipsoid normal from the hit position.
+  const invRx = rx > 0 ? 1 / rx : 0;
+  const invRy = ry > 0 ? 1 / ry : 0;
+  const invRz = rz > 0 ? 1 / rz : 0;
+  const smoothNormal = (
+    x: number,
+    y: number,
+    z: number,
+    out: [number, number, number]
+  ): void => {
+    const nx = x * invRx * invRx;
+    const ny = y * invRy * invRy;
+    const nz = z * invRz * invRz;
+    const len = Math.hypot(nx, ny, nz);
+    if (len < 1e-9) {
+      out[0] = 0;
+      out[1] = 0;
+      out[2] = 1;
+      return;
+    }
+    out[0] = nx / len;
+    out[1] = ny / len;
+    out[2] = nz / len;
+  };
+  return {
+    ...solid,
+    faceCount: 0,
+    faceAt: () => -1,
+    normalAt: smoothNormal,
+    smoothNormalAt: smoothNormal,
+    faceNormal: (face, out) => solid.faceNormal(face, out),
+    faceRegion: (face) => solid.faceRegion(face),
+    surfaceUv: (x, y, z) => solid.surfaceUv(x, y, z),
+    bounds: solid.bounds,
+    kind: solid.kind,
+    inside: solid.inside,
+    intersect: solid.intersect,
+  };
 }
 
 /** Flat rectangle / triangle card at z = 0, two-sided. */
@@ -1521,6 +1576,11 @@ function flatCardSurface(
       out[2] = face === 1 ? -1 : 1;
     },
     normalAt: (_x, _y, z, out) => {
+      out[0] = 0;
+      out[1] = 0;
+      out[2] = z >= 0 ? 1 : -1;
+    },
+    smoothNormalAt: (_x, _y, z, out) => {
       out[0] = 0;
       out[1] = 0;
       out[2] = z >= 0 ? 1 : -1;
@@ -1581,7 +1641,14 @@ export function buildShapeSurface(
         ctx
       );
     case "icosphere":
-      return icosahedronSurface(hx, hy, hz, shape.subdiv, ctx);
+      return icosahedronSurface(
+        hx,
+        hy,
+        hz,
+        shape.subdiv,
+        shape.facetShading,
+        ctx
+      );
     case "capsule": {
       const r = Math.max(0.5, Math.min(hx, hz));
       const halfLength = Math.max(0, hy - r);
@@ -1726,6 +1793,7 @@ export function withAlphaClip(
     faceAt: (x, y, z) => surface.faceAt(x, y, z),
     faceNormal: (face, out) => surface.faceNormal(face, out),
     normalAt: (x, y, z, out) => surface.normalAt(x, y, z, out),
+    smoothNormalAt: (x, y, z, out) => surface.smoothNormalAt(x, y, z, out),
     surfaceUv: (x, y, z) => surface.surfaceUv(x, y, z),
     faceRegion: (face) => surface.faceRegion(face),
   };
