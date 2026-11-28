@@ -13,6 +13,15 @@ import {
   mat3TransposeMulVec,
 } from "./math3d.ts";
 import { scale2xEPX } from "./rotsprite.ts";
+import {
+  buildShapeSurface,
+  normalizeSpriteShape,
+  shapeParamFlags,
+  withAlphaClip,
+  type ShapeSurface,
+  type SpriteShapeOptions,
+  type SurfaceRegion,
+} from "./shapes3d.ts";
 
 export type Rotate3DMode = "extruded" | "stack";
 export type SpinAxis = "yaw" | "pitch" | "roll";
@@ -66,6 +75,8 @@ export interface Rotate25DOptions {
   mirrorRightFromLeft?: boolean;
   preScaleEPX?: boolean;
   cleanup?: PixelCleanupOptions | null;
+  /** Analytic sprite shape; absent or `kind:"slab"` keeps the legacy path. */
+  shape?: SpriteShapeOptions;
 }
 
 export type TurntableEasing = "linear" | "easeInOut" | "easeIn" | "easeOut";
@@ -437,6 +448,94 @@ interface HitSample {
 }
 
 /**
+ * Fills the sprite's transparent texels with the nearest opaque texel colour
+ * (two chamfer passes). Wrap-mapped shapes sample this skin so the primitive
+ * keeps its own silhouette instead of being chewed by transparent margins.
+ */
+function buildWrapSkin(
+  srcData: Uint8ClampedArray,
+  w: number,
+  h: number
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(srcData);
+  const size = w * h;
+  const INF = 1e6;
+  const dist = new Float32Array(size);
+  const near = new Int32Array(size);
+  let opaqueCount = 0;
+  for (let i = 0; i < size; i++) {
+    if (srcData[i * 4 + 3] > 0) {
+      dist[i] = 0;
+      near[i] = i;
+      opaqueCount++;
+    } else {
+      dist[i] = INF;
+      near[i] = -1;
+    }
+  }
+  if (opaqueCount === 0 || opaqueCount === size) return out;
+
+  const DIAG = Math.SQRT2;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      let bestD = dist[i];
+      let bestI = near[i];
+      const consider = (j: number, cost: number): void => {
+        if (j < 0) return;
+        const d = dist[j] + cost;
+        if (d < bestD) {
+          bestD = d;
+          bestI = near[j];
+        }
+      };
+      if (x > 0) consider(i - 1, 1);
+      if (y > 0) {
+        consider(i - w, 1);
+        if (x > 0) consider(i - w - 1, DIAG);
+        if (x + 1 < w) consider(i - w + 1, DIAG);
+      }
+      dist[i] = bestD;
+      near[i] = bestI;
+    }
+  }
+  for (let y = h - 1; y >= 0; y--) {
+    for (let x = w - 1; x >= 0; x--) {
+      const i = y * w + x;
+      let bestD = dist[i];
+      let bestI = near[i];
+      const consider = (j: number, cost: number): void => {
+        if (j < 0) return;
+        const d = dist[j] + cost;
+        if (d < bestD) {
+          bestD = d;
+          bestI = near[j];
+        }
+      };
+      if (x + 1 < w) consider(i + 1, 1);
+      if (y + 1 < h) {
+        consider(i + w, 1);
+        if (x + 1 < w) consider(i + w + 1, DIAG);
+        if (x > 0) consider(i + w - 1, DIAG);
+      }
+      dist[i] = bestD;
+      near[i] = bestI;
+    }
+  }
+
+  for (let i = 0; i < size; i++) {
+    if (srcData[i * 4 + 3] > 0) continue;
+    const n = near[i];
+    if (n < 0) continue;
+    out[i * 4] = srcData[n * 4];
+    out[i * 4 + 1] = srcData[n * 4 + 1];
+    out[i * 4 + 2] = srcData[n * 4 + 2];
+    out[i * 4 + 3] = 255;
+  }
+  return out;
+}
+
+/**
  * Renders a 2D sprite rotated in 3D (Pitch X, Yaw Y, Roll Z) with optional
  * Z-extrusion depth, depth profiles, perspective projection, directional
  * lighting, back-face mapping, auto-fit bounds, EPX pre-scaling, pixel
@@ -621,12 +720,57 @@ export function render25DSprite(
     return out;
   }
 
-  const boxMinX = minU / sampleScale - 0.5 - pivotX;
-  const boxMaxX = (maxU + 1) / sampleScale - 0.5 - pivotX;
-  const boxMinY = minV / sampleScale - 0.5 - pivotY;
-  const boxMaxY = (maxV + 1) / sampleScale - 0.5 - pivotY;
-  const boxMinZ = -halfDepth;
-  const boxMaxZ = halfDepth;
+  // Optional analytic sprite shape. `slab` (or no shape at all) leaves the
+  // legacy alpha-extrusion path below byte-for-byte identical.
+  const shapeOpts = opts.shape
+    ? normalizeSpriteShape(
+        opts.shape,
+        {
+          minU: minU / sampleScale,
+          maxU: maxU / sampleScale,
+          minV: minV / sampleScale,
+          maxV: maxV / sampleScale,
+        },
+        { width: w, height: h }
+      )
+    : null;
+  const shapeBaseSurface =
+    shapeOpts && shapeOpts.kind !== "slab"
+      ? buildShapeSurface(shapeOpts, { width: w, height: h }, sampleScale)
+      : null;
+  const surface: ShapeSurface | null = shapeBaseSurface
+    ? shapeOpts && shapeOpts.clipToAlpha
+      ? withAlphaClip(shapeBaseSurface, srcData, sw, sh, sampleScale)
+      : shapeBaseSurface
+    : null;
+  // Shape space is centred on the sprite; local space is centred on the pivot.
+  const shapeAnchorX = (w - 1) / 2 - pivotX;
+  const shapeAnchorY = (h - 1) / 2 - pivotY;
+  const shapeMapping: "wrap" | "decal" = shapeOpts ? shapeOpts.mapping : "decal";
+  const shapeClipped = surface !== null && shapeOpts !== null && shapeOpts.clipToAlpha;
+  const shapeSideSources = shapeOpts
+    ? shapeParamFlags(shapeOpts.kind).sideSources
+    : false;
+  // Wrap skin: transparent texels are backfilled so the primitive silhouette
+  // is never chewed by the sprite's transparent margins (clipToAlpha is the
+  // explicit way to cut the solid to the drawing).
+  const shapeSkinData =
+    surface && shapeMapping === "wrap" ? buildWrapSkin(srcData, sw, sh) : null;
+
+  const boxMinX = surface
+    ? surface.bounds.minX + shapeAnchorX
+    : minU / sampleScale - 0.5 - pivotX;
+  const boxMaxX = surface
+    ? surface.bounds.maxX + shapeAnchorX
+    : (maxU + 1) / sampleScale - 0.5 - pivotX;
+  const boxMinY = surface
+    ? surface.bounds.minY + shapeAnchorY
+    : minV / sampleScale - 0.5 - pivotY;
+  const boxMaxY = surface
+    ? surface.bounds.maxY + shapeAnchorY
+    : (maxV + 1) / sampleScale - 0.5 - pivotY;
+  const boxMinZ = surface ? surface.bounds.minZ : -halfDepth;
+  const boxMaxZ = surface ? surface.bounds.maxZ : halfDepth;
 
   // Optional auto-fit bounds: project 8 corners of opaque 3D AABB
   let fitScale = 1;
@@ -639,7 +783,13 @@ export function render25DSprite(
   if (useAutoFit) {
     const xs = [boxMinX, boxMaxX];
     const ys = [boxMinY, boxMaxY];
-    const zs = depth > 0 ? [boxMinZ, boxMaxZ] : [0];
+    const zs = surface
+      ? surface.bounds.minZ < surface.bounds.maxZ
+        ? [surface.bounds.minZ, surface.bounds.maxZ]
+        : [surface.bounds.minZ]
+      : depth > 0
+        ? [boxMinZ, boxMaxZ]
+        : [0];
 
     let pMinX = Infinity;
     let pMaxX = -Infinity;
@@ -770,6 +920,164 @@ export function render25DSprite(
     return { u, v, r: baseR, g: baseG, b: baseB, a: alpha, effectiveT };
   };
 
+  // -----------------------------------------------------------------------
+  // Analytic shape sampling (S1+). All of this is dead code when `surface`
+  // is null, i.e. for the untouched slab path.
+  // -----------------------------------------------------------------------
+  interface ShapeHitData {
+    nx: number;
+    ny: number;
+    nz: number;
+    region: SurfaceRegion;
+    normHeight: number;
+  }
+  const shapeNormalOut: [number, number, number] = [0, 0, 1];
+  const shapeHitData: ShapeHitData = {
+    nx: 0,
+    ny: 0,
+    nz: 1,
+    region: "front",
+    normHeight: 0.5,
+  };
+
+  const shapeTexelAt = (lx: number, ly: number): { u: number; v: number } | null => {
+    const sxLocal = lx + pivotX;
+    const syLocal = ly + pivotY;
+    const u = useEPX ? Math.floor((sxLocal + 0.5) * 2) : Math.round(sxLocal);
+    const v = useEPX ? Math.floor((syLocal + 0.5) * 2) : Math.round(syLocal);
+    if (u < 0 || v < 0 || u >= sw || v >= sh) return null;
+    return { u, v };
+  };
+
+  const shapeSideFallback = (
+    region: SurfaceRegion,
+    u: number,
+    v: number
+  ): SolidSample | null => {
+    if (region !== "side" && region !== "cap" && region !== "base") {
+      return null;
+    }
+    if (!sideColor) return null;
+    return {
+      u,
+      v,
+      r: sideColor[0],
+      g: sideColor[1],
+      b: sideColor[2],
+      a: 255,
+      effectiveT: 1,
+    };
+  };
+
+  const sampleShapeAt = (
+    face: number,
+    shapeX: number,
+    shapeY: number,
+    shapeZ: number,
+    localX: number,
+    localY: number
+  ): SolidSample | null => {
+    const surf = surface;
+    if (!surf) return null;
+    const region = surf.faceRegion(face);
+    let u: number;
+    let v: number;
+    if (shapeMapping === "wrap") {
+      const uv = surf.surfaceUv(shapeX, shapeY, shapeZ);
+      if (!uv) return null;
+      u = Math.max(0, Math.min(sw - 1, Math.floor(uv[0])));
+      v = Math.max(0, Math.min(sh - 1, Math.floor(uv[1])));
+      if (shapeSkinData) {
+        const sIdx = (v * sw + u) * 4;
+        return {
+          u,
+          v,
+          r: shapeSkinData[sIdx],
+          g: shapeSkinData[sIdx + 1],
+          b: shapeSkinData[sIdx + 2],
+          a: shapeSkinData[sIdx + 3],
+          effectiveT: 1,
+        };
+      }
+    } else {
+      const texel = shapeTexelAt(localX, localY);
+      if (!texel) return null;
+      u = texel.u;
+      v = texel.v;
+    }
+
+    const useBackTexel = region === "back" && hasBack;
+    if (useBackTexel) {
+      if (backData) {
+        const bu =
+          backW === sw
+            ? sw - 1 - u
+            : Math.min(backW - 1, Math.floor(((sw - 1 - u) * backW) / sw));
+        const bv =
+          backH === sh ? v : Math.min(backH - 1, Math.floor((v * backH) / sh));
+        const bIdx = (bv * backW + bu) * 4;
+        const alpha = backData[bIdx + 3];
+        if (alpha === 0) return shapeSideFallback(region, u, v);
+        return {
+          u,
+          v,
+          r: backData[bIdx],
+          g: backData[bIdx + 1],
+          b: backData[bIdx + 2],
+          a: alpha,
+          effectiveT: 1,
+        };
+      }
+      const mu = sw - 1 - u;
+      const mIdx = (v * sw + mu) * 4;
+      const alpha = srcData[mIdx + 3];
+      if (alpha === 0) return shapeSideFallback(region, u, v);
+      return {
+        u,
+        v,
+        r: srcData[mIdx],
+        g: srcData[mIdx + 1],
+        b: srcData[mIdx + 2],
+        a: alpha,
+        effectiveT: 1,
+      };
+    }
+
+    const sIdx = (v * sw + u) * 4;
+    const alpha = srcData[sIdx + 3];
+    if (alpha === 0) return shapeSideFallback(region, u, v);
+    return {
+      u,
+      v,
+      r: srcData[sIdx],
+      g: srcData[sIdx + 1],
+      b: srcData[sIdx + 2],
+      a: alpha,
+      effectiveT: 1,
+    };
+  };
+
+  const fillShapeHitData = (
+    face: number,
+    shapeX: number,
+    shapeY: number,
+    shapeZ: number
+  ): ShapeHitData => {
+    const surf = surface;
+    if (!surf) return shapeHitData;
+    surf.normalAt(shapeX, shapeY, shapeZ, shapeNormalOut);
+    shapeHitData.nx = shapeNormalOut[0];
+    shapeHitData.ny = shapeNormalOut[1];
+    shapeHitData.nz = shapeNormalOut[2];
+    shapeHitData.region = surf.faceRegion(face);
+    const zSpan = surf.bounds.maxZ - surf.bounds.minZ;
+    shapeHitData.normHeight =
+      zSpan > 1e-4
+        ? Math.max(0, Math.min(1, (shapeZ - surf.bounds.minZ) / zSpan))
+        : 0.5;
+    return shapeHitData;
+  };
+
   const sampleSideWallColor = (
     nlx: number,
     nly: number,
@@ -827,7 +1135,8 @@ export function render25DSprite(
     isSideWall: boolean,
     dx: number,
     dy: number,
-    t: number
+    t: number,
+    shapeData: ShapeHitData | null = null
   ): HitSample => {
     let baseR = hit.r;
     let baseG = hit.g;
@@ -844,6 +1153,7 @@ export function render25DSprite(
     let wny = 0;
     let wnz = 1;
     const needNormal =
+      shapeData !== null ||
       (opts.shadeDepth && depth > 0) ||
       needsLighting ||
       renderPass === "normal" ||
@@ -854,7 +1164,12 @@ export function render25DSprite(
       let nly = 0;
       let nlz = depth === 0 ? (facingZ >= 0 ? 1 : -1) : hitLz >= 0 ? 1 : -1;
 
-      if (depth > 0 && depthProfile === "slab") {
+      if (shapeData) {
+        // Analytic surface normal (flat facets or a smooth quadric).
+        nlx = shapeData.nx;
+        nly = shapeData.ny;
+        nlz = shapeData.nz;
+      } else if (depth > 0 && depthProfile === "slab") {
         if (isSideWall) {
           const [gx, gy] = sobelGradient(hit.u, hit.v);
           nlx = -gx;
@@ -877,7 +1192,12 @@ export function render25DSprite(
         }
       }
 
-      if (isSideWall && hasCustomSides) {
+      // Side-layer pickers only apply to axis-aligned decal faces.
+      if (
+        isSideWall &&
+        hasCustomSides &&
+        (!shapeData || (shapeSideSources && shapeMapping === "decal"))
+      ) {
         const customSide = sampleSideWallColor(nlx, nly, hit, hitLz);
         if (customSide) {
           baseR = customSide[0];
@@ -886,8 +1206,9 @@ export function render25DSprite(
         }
       }
 
-      // Optional tangent-space normal map perturbation on front/back faces
-      if (normalData && !isSideWall) {
+      // Optional tangent-space normal map perturbation on front/back faces.
+      // Wrap-mode shapes skip it until a TBN from dP/du, dP/dv exists (S4).
+      if (normalData && !isSideWall && (!shapeData || shapeMapping === "decal")) {
         const nu =
           normalW === sw
             ? hit.u
@@ -928,7 +1249,7 @@ export function render25DSprite(
 
       if (renderPass === "lit") {
         let depthShade = 1;
-        if (opts.shadeDepth && depth > 0) {
+        if (opts.shadeDepth && depth > 0 && !shapeData) {
           const depthT = Math.max(
             0,
             Math.min(1, (facingZ >= 0 ? hitLz + halfDepth : halfDepth - hitLz) / depth)
@@ -1041,9 +1362,11 @@ export function render25DSprite(
       }
     }
 
-    const normHeight = thicknessMap
-      ? hit.effectiveT
-      : (0.2126 * baseR + 0.7152 * baseG + 0.0722 * baseB) / 255;
+    const normHeight = shapeData
+      ? shapeData.normHeight
+      : thicknessMap
+        ? hit.effectiveT
+        : (0.2126 * baseR + 0.7152 * baseG + 0.0722 * baseB) / 255;
 
     const litR = baseR * shadeR + specAddR;
     const litG = baseG * shadeG + specAddG;
@@ -1102,7 +1425,47 @@ export function render25DSprite(
     const dy = rawDy / dirLen;
     const dz = rawDz / dirLen;
 
-    if (depth === 0) {
+    // Analytic convex surface hit: exact front surface, no march. Only the
+    // alpha-clipped (non-convex) variant below falls back to marching.
+    if (surface && !shapeClipped) {
+      const hitInfo = surface.intersect(
+        ox - shapeAnchorX,
+        oy - shapeAnchorY,
+        oz,
+        dx,
+        dy,
+        dz
+      );
+      if (!hitInfo) return null;
+      const hitLx = ox + hitInfo.t * dx;
+      const hitLy = oy + hitInfo.t * dy;
+      const hitLz = oz + hitInfo.t * dz;
+      const shapeX = hitLx - shapeAnchorX;
+      const shapeY = hitLy - shapeAnchorY;
+      const sample = sampleShapeAt(
+        hitInfo.face,
+        shapeX,
+        shapeY,
+        hitLz,
+        hitLx,
+        hitLy
+      );
+      if (!sample) return null;
+      const data = fillShapeHitData(hitInfo.face, shapeX, shapeY, hitLz);
+      return shadeHit(
+        sample,
+        hitLx,
+        hitLy,
+        hitLz,
+        data.region === "side",
+        dx,
+        dy,
+        hitInfo.t,
+        data
+      );
+    }
+
+    if (depth === 0 && !surface) {
       if (Math.abs(dz) < 1e-5) return null;
       const t = -oz / dz;
       if (t <= 0) return null;
@@ -1173,6 +1536,67 @@ export function render25DSprite(
     }
 
     if (tEnter > tExit || tExit < 0) return null;
+
+    // Alpha-clipped shapes stay convex for the entry/exit bracket, so the
+    // existing step march only has to walk the silhouette prism.
+    if (surface && shapeClipped) {
+      let t = Math.max(0, tEnter);
+      let tPrev = t;
+      let stepIdx = 0;
+      while (true) {
+        const lx = ox + t * dx;
+        const ly = oy + t * dy;
+        const lz = oz + t * dz;
+        if (surface.inside(lx - shapeAnchorX, ly - shapeAnchorY, lz)) {
+          let bestT = t;
+          if (stepIdx > 0) {
+            let lo = tPrev;
+            let hi = t;
+            for (let b = 0; b < 3; b++) {
+              const mid = (lo + hi) * 0.5;
+              if (
+                surface.inside(
+                  ox + mid * dx - shapeAnchorX,
+                  oy + mid * dy - shapeAnchorY,
+                  oz + mid * dz
+                )
+              ) {
+                bestT = mid;
+                hi = mid;
+              } else {
+                lo = mid;
+              }
+            }
+          }
+          const hitLx = ox + bestT * dx;
+          const hitLy = oy + bestT * dy;
+          const hitLz = oz + bestT * dz;
+          const shapeX = hitLx - shapeAnchorX;
+          const shapeY = hitLy - shapeAnchorY;
+          const face = surface.faceAt(shapeX, shapeY, hitLz);
+          const sample = sampleShapeAt(face, shapeX, shapeY, hitLz, hitLx, hitLy);
+          if (sample) {
+            const data = fillShapeHitData(face, shapeX, shapeY, hitLz);
+            return shadeHit(
+              sample,
+              hitLx,
+              hitLy,
+              hitLz,
+              data.region === "side",
+              dx,
+              dy,
+              bestT,
+              data
+            );
+          }
+        }
+        if (t >= tExit) break;
+        tPrev = t;
+        t = Math.min(tExit, t + stepSize);
+        stepIdx++;
+      }
+      return null;
+    }
 
     const tStart = Math.max(0, tEnter);
     let t = tStart;

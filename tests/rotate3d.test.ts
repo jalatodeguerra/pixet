@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 
 import { PixelBuffer, type RGBA } from "../src/engine/document/PixelBuffer.ts";
 import {
@@ -29,6 +30,10 @@ import {
   type SpriteStackOptions,
   type TurntableEasing,
 } from "../src/engine/tools/rotate3d.ts";
+import {
+  normalizeSpriteShape,
+  type SpriteShapeOptions,
+} from "../src/engine/tools/shapes3d.ts";
 import {
   buildFloorShadowEllipse,
   buildSceneGridLines,
@@ -1512,4 +1517,191 @@ test("render25DSprite: 3D lightPosition supports point, spot, and sun light type
     sunFar.data,
     "sun light is invariant to distance along same direction"
   );
+});
+
+// ---------------------------------------------------------------------------
+// Sprite-to-3D shape library (S1): golden slab digests + flat shapes
+// ---------------------------------------------------------------------------
+
+/** Digest fixtures; the recorded values were captured before S1's first edit. */
+function shapeDigestFixture(size: number): PixelBuffer {
+  const buf = new PixelBuffer(size, size);
+  const q = Math.max(1, Math.floor(size / 4));
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const inBlock = x >= q && x < size - q && y >= q && y < size - q;
+      if (!inBlock) continue;
+      if (size === 64 && (x - 32) ** 2 + (y - 24) ** 2 < 36) continue;
+      buf.setPixel(
+        x,
+        y,
+        ((x * 7 + y * 3) % 200) + 40,
+        ((x * 3 + y * 11) % 200) + 40,
+        ((x * 5 + y * 5) % 200) + 40,
+        255
+      );
+    }
+  }
+  return buf;
+}
+
+function digestBuffer(buf: PixelBuffer): string {
+  return createHash("sha256").update(Buffer.from(buf.data)).digest("hex");
+}
+
+function digestOpts(overrides: Partial<Rotate25DOptions> = {}): Rotate25DOptions {
+  return {
+    pitchDeg: 20,
+    yawDeg: 28,
+    rollDeg: 0,
+    extrudeDepth: 4,
+    perspective: 0,
+    shadeDepth: true,
+    supersample: false,
+    outlineColor: null,
+    directionalLighting: true,
+    celSteps: 4,
+    ...overrides,
+  };
+}
+
+test("render25DSprite: legacy slab path stays byte-identical (golden digests)", () => {
+  const golden: Record<string, string> = {
+    "16 ssOff 4": "683e4fb612e4ec4010165aa9301aae29dd056e92ca5a8c2c56ce29fc12fd5981",
+    "16 ssOff 0": "bb6ab4b6d5b9dbc7d423ce701fc1e9dc17eea109641e9edc1f5b5536277705e1",
+    "16 ssOn 4": "78036be565ff096687347575f531b38f5c937f4135dd02e16f2931de173a203e",
+    "16 ssOn 0": "3e3e3389287759de599201198c756a057717ce8e2f90d329f6df4e2921295c22",
+    "32 ssOff 4": "5be8aac61102e3c673b0c4c5bc9c19a38a64ea083c1590321ece9d53e6ebca03",
+    "32 ssOff 0": "897c2f4cf5d12fdd41be5ff296fb79946f2cb97c350d8ff830c8a08a007b9f6c",
+    "32 ssOn 4": "8315c09438dd51ccb75c20f7904b3980407f6f84b8f17e1902cdf77f781e6542",
+    "32 ssOn 0": "b65ccb1786652dff3d7dfdbb4580b73c694ddf7b8acfc3c2ae8baed626cbef99",
+    "64 ssOff 4": "8cde070a88c4ae9e503f4c5a41b65d86ec9ebd57eafe96acc9665bfe6ff583e3",
+    "64 ssOff 0": "75ff5dd21462bfb9f3590d57d485a0446c78d3988fad38e789d51159a0fa9f5f",
+    "64 ssOn 4": "d4f6d46c7659d54d00a8a2ea65ac50a6226c3daa1379297a1aee746b86d7f84d",
+    "64 ssOn 0": "69e06bc25eca98a9fa9d410b183ec16855fabaa438c3a39815f66f499e967971",
+  };
+  for (const size of [16, 32, 64]) {
+    const src = shapeDigestFixture(size);
+    for (const supersample of [false, true]) {
+      for (const depth of [4, 0]) {
+        const out = render25DSprite(
+          src,
+          digestOpts({ supersample, extrudeDepth: depth })
+        );
+        const key = `${size} ${supersample ? "ssOn" : "ssOff"} ${depth}`;
+        assert.equal(digestBuffer(out), golden[key], key);
+      }
+    }
+  }
+});
+
+test("render25DSprite: an explicit slab shape option is a no-op on the legacy path", () => {
+  const src = shapeDigestFixture(32);
+  const slab = normalizeSpriteShape(
+    { kind: "slab" },
+    { minU: 8, maxU: 23, minV: 8, maxV: 23 },
+    { width: 32, height: 32 }
+  );
+  const plain = render25DSprite(src, digestOpts());
+  const withShape = render25DSprite(src, digestOpts({ shape: slab }));
+  assert.equal(digestBuffer(withShape), digestBuffer(plain));
+});
+
+function shapeFor(
+  kind: SpriteShapeOptions["kind"],
+  size: number,
+  overrides: Partial<SpriteShapeOptions> = {}
+): SpriteShapeOptions {
+  const q = Math.floor(size / 4);
+  return normalizeSpriteShape(
+    { kind, ...overrides },
+    { minU: q, maxU: size - q - 1, minV: q, maxV: size - q - 1 },
+    { width: size, height: size }
+  );
+}
+
+function solidSprite(size: number, color: RGBA = [200, 120, 90, 255]): PixelBuffer {
+  const buf = new PixelBuffer(size, size);
+  const q = Math.floor(size / 4);
+  for (let y = q; y < size - q; y++) {
+    for (let x = q; x < size - q; x++) {
+      buf.setPixel(x, y, color[0], color[1], color[2], color[3]);
+    }
+  }
+  return buf;
+}
+
+test("render25DSprite: card and triangle card are two-sided decal planes", () => {
+  const size = 32;
+  const front = solidSprite(size, [220, 40, 40, 255]);
+  const back = solidSprite(size, [40, 80, 230, 255]);
+  // Green marker on the left edge of the back texture.
+  for (let y = 8; y < 24; y++) back.setPixel(8, y, 40, 220, 40, 255);
+
+  const card = shapeFor("card", size);
+  const frontView = render25DSprite(
+    front,
+    baseOpts({ extrudeDepth: 4, shape: card })
+  );
+  assert.deepEqual(frontView.getPixel(16, 16), [220, 40, 40, 255]);
+  assert.deepEqual(frontView.getPixel(9, 16), [220, 40, 40, 255]);
+
+  const backView = render25DSprite(
+    front,
+    baseOpts({ yawDeg: 180, extrudeDepth: 4, backSource: back, shape: card })
+  );
+  assert.deepEqual(backView.getPixel(16, 16), [40, 80, 230, 255]);
+  // The back texture's left marker stays on the left at 180°.
+  assert.deepEqual(backView.getPixel(8, 16), [40, 220, 40, 255]);
+
+  const mirrored = render25DSprite(
+    front,
+    baseOpts({ yawDeg: 180, extrudeDepth: 4, mirrorBack: true, shape: card })
+  );
+  assert.deepEqual(mirrored.getPixel(16, 16), [220, 40, 40, 255]);
+
+  // Triangle card: the same sprite covers roughly the triangle's half area.
+  const triangle = shapeFor("triangleCard", size);
+  const triView = render25DSprite(
+    solidSprite(size),
+    baseOpts({ extrudeDepth: 4, shape: triangle })
+  );
+  const cardView = render25DSprite(
+    solidSprite(size),
+    baseOpts({ extrudeDepth: 4, shape: card })
+  );
+  const triCount = countOpaque(triView);
+  const cardCount = countOpaque(cardView);
+  assert.ok(
+    triCount > cardCount * 0.4 && triCount < cardCount * 0.6,
+    `triangle coverage ${triCount} vs card ${cardCount}`
+  );
+  // The triangle is wide at the bottom edge and narrow at the top.
+  assert.ok(
+    countOpaqueInRow(triView, 22) > countOpaqueInRow(triView, 10) + 4,
+    "triangle card tapers towards the top"
+  );
+});
+
+test("render25DSprite: autoFitBounds keeps a 45° card inside the canvas", () => {
+  const size = 32;
+  const src = solidSprite(size, [120, 200, 160, 255]);
+  const card = shapeFor("card", size);
+  const fitted = render25DSprite(
+    src,
+    baseOpts({
+      yawDeg: 45,
+      extrudeDepth: 0,
+      autoFitBounds: true,
+      shape: card,
+    })
+  );
+  // No opaque pixel may touch the outer ring when auto-fit is on.
+  for (let i = 0; i < size; i++) {
+    assert.equal(fitted.getPixel(i, 0)[3], 0, `top ring x=${i}`);
+    assert.equal(fitted.getPixel(i, size - 1)[3], 0, `bottom ring x=${i}`);
+    assert.equal(fitted.getPixel(0, i)[3], 0, `left ring y=${i}`);
+    assert.equal(fitted.getPixel(size - 1, i)[3], 0, `right ring y=${i}`);
+  }
+  assert.ok(countOpaque(fitted) > 100);
 });
