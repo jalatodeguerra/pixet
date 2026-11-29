@@ -698,6 +698,7 @@ function bakePrefix(node: ModelNode, count: number): ModelNode {
   next.mesh = mesh;
   if (rest.length > 0) next.modifiers = cloneModifiers(rest);
   else delete next.modifiers;
+  if (!rest.some((m) => isSpriteModifierType(m.type))) delete next.sprite;
   return next;
 }
 

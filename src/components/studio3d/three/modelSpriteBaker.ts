@@ -1,3 +1,4 @@
+import "../spriteObjects";
 import * as THREE from "three";
 import { PixelBuffer, type RGBA } from "../../../engine/document/PixelBuffer";
 import { pixelEngine } from "../../../engine/document/PixelEngine";

@@ -15,6 +15,7 @@ import {
 } from "../../../engine/model3d/pickSubElements";
 import { describeSelectionCount } from "../../../engine/model3d/editMode";
 import { pixelEngine } from "../../../engine/document/PixelEngine";
+import { spriteSourceSignature } from "../spriteObjects";
 import { syncHistoryAndCelState } from "../../../engine/document/historyActions";
 import {
   createModelClip,
@@ -647,6 +648,9 @@ export function ThreeViewport() {
 
   const stageRef = useRef<HTMLDivElement>(null);
   const [vKeyHeld, setVKeyHeld] = useState(false);
+  // Bumped when Draw pixels a sprite object reads change, so its generated mesh is rebuilt.
+  const [spritePixelRev, setSpritePixelRev] = useState(0);
+  const spriteSigRef = useRef("");
   const vKeyHeldRef = useRef(false);
   const [sceneStats, setSceneStats] = useState({ nodeCount: 0, triangleCount: 0 });
   const [viewportRevision, setViewportRevision] = useState(0);
@@ -1720,11 +1724,20 @@ export function ThreeViewport() {
     canvasHeight,
     tilesetVersion,
     vKeyHeld,
+    spritePixelRev,
   ]);
 
   // Also re-sync materials when PixelEngine emits pixel edits in Draw
   useEffect(() => {
     const unsub = pixelEngine.subscribe(() => {
+      const spriteSig = pixelEngine.model3d.nodes
+        .filter((n) => n.sprite)
+        .map((n) => spriteSourceSignature(n.sprite!))
+        .join("#");
+      if (spriteSig !== spriteSigRef.current) {
+        spriteSigRef.current = spriteSig;
+        setSpritePixelRev((r) => r + 1);
+      }
       bumpViewport();
       const materialCache = materialCacheRef.current;
       if (!materialCache) return;

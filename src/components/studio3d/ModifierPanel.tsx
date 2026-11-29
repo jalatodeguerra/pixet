@@ -17,6 +17,8 @@ import {
   MODIFIER_LABELS,
   MODIFIER_LIMITS,
   MODIFIER_TYPES,
+  SPRITE_MODIFIER_TYPES,
+  SPRITE_SHAPE_MODIFIER_KINDS,
   applyAllModifiers,
   applyModifier,
   createModifier,
@@ -29,6 +31,7 @@ import {
 import type { ModelModifier, ModifierType } from "../../engine/model3d/modifiers";
 import type { Model3DEngine } from "../../engine/model3d/Model3DEngine";
 import type { ModelNode } from "../../engine/model3d/types";
+import { setNodeModifiersWithSprite } from "./spriteObjects";
 
 interface NumFieldProps {
   label: string;
@@ -111,7 +114,7 @@ function Vec3Fields({
 }
 
 function setNodeModifiers(eng: Model3DEngine, nodeId: string, list: ModelModifier[]): void {
-  eng.updateNode(nodeId, { modifiers: list });
+  setNodeModifiersWithSprite(eng, nodeId, list);
 }
 
 function editModifiers(
@@ -282,6 +285,121 @@ function ModifierParams({ nodeId, mod }: { nodeId: string; mod: ModelModifier })
       );
     case "triangulate":
       return <span className="mode-hint">Splits every quad into two triangles.</span>;
+    case "spriteExtrude":
+      return (
+        <>
+          <div className="m3d-inline-pair">
+            <NumField
+              label="Depth (px)"
+              value={mod.depthPx}
+              step={0.5}
+              min={0}
+              max={MODIFIER_LIMITS.maxSpriteDepthPx}
+              onCommit={(v) => patch({ depthPx: v })}
+            />
+            <NumField
+              label="Alpha cutoff"
+              value={mod.alphaThreshold}
+              min={1}
+              max={255}
+              integer
+              onCommit={(v) => patch({ alphaThreshold: v })}
+            />
+          </div>
+          <label className="m3d-field-label">
+            <span>Profile</span>
+            <select
+              className="m3d-select"
+              value={mod.profile}
+              onChange={(e) => patch({ profile: e.target.value })}
+            >
+              <option value="slab">Slab</option>
+              <option value="bevel">Bevel</option>
+              <option value="pillow">Pillow</option>
+              <option value="heightmap">Height map layer</option>
+            </select>
+          </label>
+          {mod.depthPx === 0 && <span className="mode-hint">Depth 0 builds a single-sided card.</span>}
+        </>
+      );
+    case "spriteStack":
+      return (
+        <>
+          <div className="m3d-inline-pair">
+            <NumField
+              label="Slice spacing (px)"
+              value={mod.sliceSpacingPx}
+              step={0.25}
+              min={0.25}
+              max={MODIFIER_LIMITS.maxSpriteSliceSpacingPx}
+              onCommit={(v) => patch({ sliceSpacingPx: v })}
+            />
+            <NumField
+              label="Alpha cutoff"
+              value={mod.alphaThreshold}
+              min={1}
+              max={255}
+              integer
+              onCommit={(v) => patch({ alphaThreshold: v })}
+            />
+          </div>
+          <span className="mode-hint">One slice per visible Draw layer, bottom to top.</span>
+        </>
+      );
+    case "spriteShape": {
+      const flat = mod.shape === "card" || mod.shape === "triangleCard";
+      const round =
+        mod.shape === "sphere" || mod.shape === "ellipsoid" || mod.shape === "capsule";
+      const segs = round || mod.shape === "cylinder" || mod.shape === "cone";
+      return (
+        <>
+          <label className="m3d-field-label">
+            <span>Shape</span>
+            <select
+              className="m3d-select"
+              value={mod.shape}
+              onChange={(e) => patch({ shape: e.target.value })}
+            >
+              {SPRITE_SHAPE_MODIFIER_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="m3d-inline-pair">
+            <NumField label="Size X (0 auto)" value={mod.sizeX} min={0} max={MODIFIER_LIMITS.maxSpriteShapeSize} integer onCommit={(v) => patch({ sizeX: v })} />
+            <NumField label="Size Y (0 auto)" value={mod.sizeY} min={0} max={MODIFIER_LIMITS.maxSpriteShapeSize} integer onCommit={(v) => patch({ sizeY: v })} />
+            {!flat && (
+              <NumField label="Size Z (0 auto)" value={mod.sizeZ} min={0} max={MODIFIER_LIMITS.maxSpriteShapeSize} integer onCommit={(v) => patch({ sizeZ: v })} />
+            )}
+          </div>
+          {segs && (
+            <NumField label="Segments" value={mod.segments} min={3} max={24} integer onCommit={(v) => patch({ segments: v })} />
+          )}
+          {round && (
+            <NumField label="Rings" value={mod.rings} min={2} max={16} integer onCommit={(v) => patch({ rings: v })} />
+          )}
+          {(mod.shape === "cone" || mod.shape === "pyramid" || mod.shape === "triangleCard") && (
+            <label className="m3d-field-label">
+              <span>Apex</span>
+              <select className="m3d-select" value={mod.apex} onChange={(e) => patch({ apex: e.target.value })}>
+                <option value="up">Up</option>
+                <option value="down">Down</option>
+              </select>
+            </label>
+          )}
+          <label className="m3d-checkbox-row">
+            <input
+              type="checkbox"
+              checked={mod.clipToAlpha}
+              onChange={(e) => patch({ clipToAlpha: e.target.checked })}
+            />
+            <span>Clip to sprite alpha</span>
+          </label>
+        </>
+      );
+    }
   }
 }
 
@@ -465,11 +583,18 @@ export function ModifierPanel({ node }: { node: ModelNode | null | undefined }) 
           }}
         >
           <option value="">Add Modifier…</option>
-          {MODIFIER_TYPES.map((t) => (
+          {MODIFIER_TYPES.filter((t) => !SPRITE_MODIFIER_TYPES.includes(t)).map((t) => (
             <option key={t} value={t}>
               {MODIFIER_LABELS[t]}
             </option>
           ))}
+          <optgroup label="Sprite">
+            {SPRITE_MODIFIER_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {MODIFIER_LABELS[t]}
+              </option>
+            ))}
+          </optgroup>
         </select>
       </div>
 

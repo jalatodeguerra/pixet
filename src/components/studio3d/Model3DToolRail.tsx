@@ -7,6 +7,7 @@ import {
   FlipHorizontal2,
   FolderPlus,
   Ghost,
+  ImagePlus,
   Grid2x2,
   Grid3x3,
   KeyRound,
@@ -26,6 +27,7 @@ import {
   Unlock,
 } from "lucide-react";
 import { pixelEngine } from "../../engine/document/PixelEngine";
+import { addSpriteFromDraw } from "./spriteObjects";
 import {
   createModelClip,
   recordNodeTransformKeyframes,
@@ -243,6 +245,14 @@ export function Model3DToolRail() {
             }
           >
             <Box size={16} />
+          </button>
+          <button
+            type="button"
+            className="tool-btn"
+            title="Quick Add Sprite from Draw"
+            onClick={() => addSpriteFromDraw()}
+          >
+            <ImagePlus size={16} />
           </button>
           <button
             type="button"

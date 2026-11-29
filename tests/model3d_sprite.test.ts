@@ -328,3 +328,12 @@ test("mode list: extrude and stack are gone; legacy sprite state migrates to Mod
     "sprite25d"
   );
 });
+
+test("applying all modifiers bakes real geometry and drops the sprite source", async () => {
+  const { applyAllModifiers } = await import("../src/engine/model3d/modifiers.ts");
+  installResolver({ composite: solid3x3(), layers: [], rev: 1 });
+  const baked = applyAllModifiers(spriteNode([createModifier("spriteExtrude")]));
+  assert.equal(baked.sprite, undefined);
+  assert.equal(baked.modifiers, undefined);
+  assert.equal(baked.mesh!.faces.length, 14);
+});
