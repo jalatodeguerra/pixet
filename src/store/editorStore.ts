@@ -97,6 +97,12 @@ import type {
   ShadingMode,
   Studio3DWorkspaceKind,
 } from "../engine/model3d/types.ts";
+import {
+  setPropertiesTab,
+  toggleSectionCollapsed,
+  type PropertiesPrefs,
+  type PropertiesTabId,
+} from "../engine/ui/propertiesTabs.ts";
 import { migrateStudio3DModeFields } from "../engine/model3d/studio3dModes.ts";
 
 export type {
@@ -151,6 +157,7 @@ function layoutOf(s: {
   panelSides: PanelLayoutState["panelSides"];
   hiddenPanels: PanelLayoutState["hiddenPanels"];
   areas: PanelLayoutState["areas"];
+  properties: PanelLayoutState["properties"];
 }): PanelLayoutState {
   return {
     detachedPanels: s.detachedPanels,
@@ -158,6 +165,7 @@ function layoutOf(s: {
     panelSides: s.panelSides,
     hiddenPanels: s.hiddenPanels,
     areas: s.areas,
+    properties: s.properties,
   };
 }
 
@@ -896,6 +904,7 @@ interface EditorState {
   panelSides: Partial<Record<PanelId, DockSide>>;
   hiddenPanels: Partial<Record<PanelId, boolean>>;
   areas: AreasState;
+  properties: PropertiesPrefs;
   savedLayouts: SavedLayout[];
   saveLayoutModalOpen: boolean;
   studio3d: Studio3DState;
@@ -1210,6 +1219,8 @@ interface EditorState {
   togglePanelHidden: (id: PanelId) => void;
   setPanelHidden: (id: PanelId, hidden: boolean) => void;
   resetWorkspaceLayout: (mode: WorkspaceMode) => void;
+  setPropertiesTabFor: (subMode: Model3DSubMode, tab: PropertiesTabId) => void;
+  togglePropertiesSection: (sectionId: string) => void;
   setSidebarAreaEditor: (mode: WorkspaceMode, id: AreaEditorId) => void;
   setBottomAreaEditor: (mode: WorkspaceMode, index: number, id: AreaEditorId) => void;
   splitBottomArea: (mode: WorkspaceMode) => void;
@@ -1630,6 +1641,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   panelSides: initialPanelLayout.panelSides,
   hiddenPanels: initialPanelLayout.hiddenPanels,
   areas: initialPanelLayout.areas,
+  properties: initialPanelLayout.properties,
   savedLayouts: loadSavedLayouts(),
   saveLayoutModalOpen: false,
   studio3d: { ...DEFAULT_STUDIO3D_STATE },
@@ -3001,6 +3013,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (next.hiddenPanels === s.hiddenPanels) return s;
       savePanelLayout(next);
       return { hiddenPanels: next.hiddenPanels };
+    }),
+  setPropertiesTabFor: (subMode, tab) =>
+    set((s) => {
+      const properties = setPropertiesTab(s.properties, subMode, tab);
+      if (properties === s.properties) return s;
+      savePanelLayout({ ...layoutOf(s), properties });
+      return { properties };
+    }),
+  togglePropertiesSection: (sectionId) =>
+    set((s) => {
+      const properties = toggleSectionCollapsed(s.properties, sectionId);
+      savePanelLayout({ ...layoutOf(s), properties });
+      return { properties };
     }),
   resetWorkspaceLayout: (mode) =>
     set((s) => {
