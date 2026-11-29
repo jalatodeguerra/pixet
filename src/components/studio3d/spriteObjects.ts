@@ -4,6 +4,7 @@
 import { pixelEngine, type LayerCompositingInfo } from "../../engine/document/PixelEngine";
 import { mutateModel3D } from "../../engine/model3d/model3dActions";
 import type { ModelModifier, SpriteStackModifier } from "../../engine/model3d/modifierTypes";
+import { collectUsedMaterialIds, planStackSync } from "../../engine/model3d/spriteStackSync";
 import { createSpriteCardMesh, createSpriteNode } from "../../engine/model3d/spriteObject";
 import {
   setSpritePixelResolver,
@@ -221,3 +222,72 @@ export function refreshSprite(nodeId: string): void {
     }
   });
 }
+
+// ---------------------------------------------------------------------------
+// Automatic Sprite Stack layer sync
+// ---------------------------------------------------------------------------
+
+let syncing = false;
+
+/**
+ * Brings every Sprite Stack's `layerMaterials` in line with the Draw layers it slices: layers
+ * added later get a draw-canvas material, layers that left the stack are dropped (and their
+ * material removed when nothing else uses it). It is idempotent and deliberately writes no undo
+ * entry (it is bookkeeping that follows Draw edits, so it must not clutter history); it only
+ * bumps the model version so the viewport re-evaluates. Returns true when anything changed.
+ */
+export function syncSpriteStackLayers(): boolean {
+  if (syncing) return false;
+  const eng = pixelEngine.model3d;
+  const st = useEditorStore.getState();
+  let changed = false;
+  syncing = true;
+  try {
+    for (const node of [...eng.nodes]) {
+      if (!node.sprite || !node.modifiers?.some((m) => m.type === "spriteStack")) continue;
+      const source = node.sprite;
+      const wanted = sourceRasterLayers(source, st.layers).map((l) => l.id);
+      const used = collectUsedMaterialIds(eng.nodes, node.id);
+      let dirty = false;
+      const removable = new Set<string>();
+      for (const m of node.modifiers) {
+        if (m.type !== "spriteStack") continue;
+        const plan = planStackSync(wanted, m.layerMaterials, eng.materials, used);
+        if (plan.inSync) continue;
+        dirty = true;
+        for (const id of plan.removableMaterialIds) removable.add(id);
+      }
+      if (!dirty) continue;
+      const fresh = ensureLayerMaterials(eng, source);
+      const modifiers = node.modifiers.map((m) =>
+        m.type === "spriteStack" ? ({ ...m, layerMaterials: { ...fresh } } as SpriteStackModifier) : m
+      );
+      eng.updateNode(node.id, { modifiers });
+      const keep = new Set(Object.values(fresh));
+      for (const id of removable) if (!keep.has(id)) eng.removeMaterial(id);
+      changed = true;
+    }
+  } finally {
+    syncing = false;
+  }
+  if (changed) {
+    st.bumpModel3DVersion();
+    pixelEngine.emitChange();
+  }
+  return changed;
+}
+
+let watching = false;
+/** Re-syncs stacks whenever the Draw layer list or the Model scene changes (idempotent). */
+export function watchSpriteStackLayers(): void {
+  if (watching) return;
+  watching = true;
+  useEditorStore.subscribe((s, prev) => {
+    if (s.layers !== prev.layers || s.model3dVersion !== prev.model3dVersion) {
+      queueMicrotask(() => {
+        syncSpriteStackLayers();
+      });
+    }
+  });
+}
+watchSpriteStackLayers();
