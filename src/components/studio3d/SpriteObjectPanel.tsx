@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
+import { PropSection } from "./PropertiesEditor";
 import type { ModelNode } from "../../engine/model3d/types";
 import { useEditorStore } from "../../store/editorStore";
 import { refreshSprite, setSpriteSource } from "./spriteObjects";
@@ -9,7 +9,6 @@ import { refreshSprite, setSpriteSource } from "./spriteObjects";
  * a `sprite` source); the generator parameters live in the modifier cards (ModifierPanel).
  */
 export function SpriteObjectPanel({ node }: { node: ModelNode | null | undefined }) {
-  const [open, setOpen] = useState(true);
   const layers = useEditorStore((s) => s.layers);
   const frames = useEditorStore((s) => s.frames);
   const currentFrame = useEditorStore((s) => s.currentFrame);
@@ -23,30 +22,24 @@ export function SpriteObjectPanel({ node }: { node: ModelNode | null | undefined
   const frameValue = typeof source.frameIndex === "number" ? String(source.frameIndex) : "";
 
   return (
-    <div className="m3d-section" data-testid="sprite-object-panel">
-      <div className="m3d-section-header">
+    <PropSection
+      id="sprite-source"
+      title="Sprite"
+      testId="sprite-object-panel"
+      actions={
         <button
-          type="button"
-          className="m3d-mod-icon-btn"
-          aria-label={open ? "Collapse Sprite section" : "Expand Sprite section"}
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-        >
-          {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        </button>
-        <span style={{ flex: 1 }}>Sprite</span>
-        <button
-          type="button"
-          className="icon-action-btn"
-          style={{ width: 20, height: 20 }}
-          title="Refresh from Draw (updates layer textures and card size)"
-          aria-label="Refresh sprite from Draw"
-          onClick={() => refreshSprite(node.id)}
-        >
-          <RefreshCw size={12} />
-        </button>
-      </div>
-      {open && (
+            type="button"
+            className="icon-action-btn"
+            style={{ width: 20, height: 20 }}
+            title="Refresh from Draw (updates layer textures and card size)"
+            aria-label="Refresh sprite from Draw"
+            onClick={() => refreshSprite(node.id)}
+          >
+            <RefreshCw size={12} />
+          </button>
+      }
+    >
+      {(
         <>
           <label className="m3d-field-label">
             <span>Source</span>
@@ -89,10 +82,10 @@ export function SpriteObjectPanel({ node }: { node: ModelNode | null | undefined
             </select>
           </label>
           <span className="mode-hint">
-            Pixels come from Draw and update live. Extrude, Stack and Shape are modifiers below.
+            Pixels come from Draw and update live. Extrude, Stack and Shape are modifiers (Modifiers tab).
           </span>
         </>
       )}
-    </div>
+    </PropSection>
   );
 }

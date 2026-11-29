@@ -4,6 +4,11 @@ import {
   sanitizeAreas,
   type AreasState,
 } from "./areaEditors.ts";
+import {
+  createDefaultPropertiesPrefs,
+  sanitizePropertiesPrefs,
+  type PropertiesPrefs,
+} from "./propertiesTabs.ts";
 
 export type PanelWorkspace = "draw" | "tiles" | "rig" | "studio3d" | "nodes" | "data";
 
@@ -129,6 +134,8 @@ export interface PanelLayoutState {
   hiddenPanels: Partial<Record<PanelId, boolean>>;
   /** Swappable area editors (bottom strip + sidebar) per workspace. */
   areas: AreasState;
+  /** 3D Studio Properties editor: last tab per sub-mode + collapsed sections. */
+  properties: PropertiesPrefs;
 }
 
 export const MIN_DOCK_WIDTH = 230;
@@ -175,6 +182,7 @@ export function createDefaultPanelLayout(): PanelLayoutState {
     panelSides: {},
     hiddenPanels: {},
     areas: createDefaultAreas(),
+    properties: createDefaultPropertiesPrefs(),
   };
 }
 
@@ -401,6 +409,8 @@ export function resetWorkspaceLayoutState(
     panelSides: keep(state.panelSides),
     hiddenPanels: keep(state.hiddenPanels),
     areas: resetAreas(state.areas, ws),
+    properties:
+      ws === "studio3d" ? createDefaultPropertiesPrefs() : state.properties,
     dockedPanelOrder: {
       ...state.dockedPanelOrder,
       [ws]: [...DEFAULT_DOCKED_ORDER[ws]],
@@ -547,6 +557,7 @@ function parsePanelLayoutObject(parsed: unknown): PanelLayoutState {
     panelSides,
     hiddenPanels,
     areas: sanitizeAreas(src.areas),
+    properties: sanitizePropertiesPrefs(src.properties),
   };
 }
 

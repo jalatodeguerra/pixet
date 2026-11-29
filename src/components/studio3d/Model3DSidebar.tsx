@@ -96,6 +96,11 @@ import {
 } from "../../engine/model3d/uvOps";
 import type { Tileset } from "../../engine/tiles/Tileset";
 import { useEditorStore } from "../../store/editorStore";
+import {
+  resolvePropertiesTab,
+  visiblePropertiesTabs,
+} from "../../engine/ui/propertiesTabs.ts";
+import { PropSection, PropertiesTabStrip } from "./PropertiesEditor";
 import { ModifierPanel } from "./ModifierPanel";
 import { SpriteObjectPanel } from "./SpriteObjectPanel";
 import { addSpriteFromDraw } from "./spriteObjects";
@@ -247,6 +252,8 @@ export function Model3DSidebar() {
   const onionSkin = useEditorStore((s) => s.onionSkin);
   const toggleOnionSkin = useEditorStore((s) => s.toggleOnionSkin);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
+  const rememberedTab = useEditorStore((s) => s.properties.tabs[s.studio3d.subMode]);
+  const setPropertiesTabFor = useEditorStore((s) => s.setPropertiesTabFor);
   void model3dVersion;
   void tilesetVersion;
 
@@ -254,6 +261,10 @@ export function Model3DSidebar() {
   const activeNode = engine.activeNodeId
     ? engine.getNode(engine.activeNodeId) ?? null
     : null;
+
+  const tabCtx = { subMode: studio3d.subMode, node: activeNode };
+  const visibleTabs = visiblePropertiesTabs(tabCtx);
+  const activeTab = resolvePropertiesTab(tabCtx, rememberedTab);
 
   // Local inspector controls state
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
@@ -618,7 +629,7 @@ export function Model3DSidebar() {
   return (
     <div className="m3d-sidebar">
       {/* SECTION 1: Scene Outliner + Add Primitives / Templates */}
-      <div className="m3d-section">
+      <div className="m3d-section m3d-outliner-section">
         <div className="m3d-section-header">
           <span>Scene Outliner ({engine.nodes.length})</span>
           <div style={{ display: "flex", gap: 3 }}>
@@ -826,17 +837,17 @@ export function Model3DSidebar() {
         </div>
       </div>
 
-      {/* SECTION 2: Node Transform, Pivot & Cuboid Inspector */}
-      <div className="m3d-section">
-        <div className="m3d-section-header">
-          <span>Node Inspector</span>
-          <span className="m3d-badge-mono">
-            {activeNode ? activeNode.kind : "none"}
-          </span>
-        </div>
-
-        {activeNode ? (
-          <>
+{/* end outliner */}
+<div className="m3d-props">
+<PropertiesTabStrip visible={visibleTabs} active={activeTab} onSelect={(t) => setPropertiesTabFor(studio3d.subMode, t)} />
+<div className="m3d-props-body">
+<div className="m3d-props-header" title={activeNode?.name ?? "No active object"}>
+<span className="m3d-props-header-icon">{activeNode ? <Box size={13} /> : null}</span>
+<span className="m3d-props-header-name">{activeNode?.name ?? "No active object"}</span>
+</div>
+{activeTab === "object" && (<>
+{activeNode ? (<>
+<PropSection id="obj-node" title="Node" badge={activeNode.kind}>
             <div className="m3d-inline-pair">
               <label className="m3d-field-label">
                 <span>Name</span>
@@ -902,7 +913,8 @@ export function Model3DSidebar() {
                 <option value="trimesh">Trimesh (-col)</option>
               </select>
             </label>
-
+</PropSection>
+<PropSection id="obj-transform" title="Transform">
             <div className="m3d-field-label">
               <span>Position (px)</span>
               <div className="m3d-field-grid">
@@ -981,7 +993,8 @@ export function Model3DSidebar() {
                 ))}
               </div>
             </div>
-
+</PropSection>
+<PropSection id="obj-pivot" title="Pivot">
             <div className="m3d-field-label">
               <span>Pivot (px)</span>
               <div className="m3d-field-grid">
@@ -1006,11 +1019,10 @@ export function Model3DSidebar() {
                   />
                 ))}
               </div>
-            </div>
+</div></PropSection>
 
             {activeNode.kind === "cuboid" && activeNode.cuboid && (
-              <div className="m3d-sub-group">
-                <div className="m3d-sub-title">Parametric Cuboid</div>
+<PropSection id="obj-cuboid" title="Parametric Cuboid">
 
                 <div className="m3d-field-label">
                   <span>From (px)</span>
@@ -1186,33 +1198,29 @@ export function Model3DSidebar() {
                     })}
                   </div>
                 </div>
-              </div>
+</PropSection>
             )}
           </>
         ) : (
-          <div className="m3d-empty-hint">
+<PropSection id="obj-empty" title="Node Inspector" badge="none"><div className="m3d-empty-hint">
             Select a node in the Outliner to inspect transform, pivot &amp; collider.
-          </div>
+</div></PropSection>
         )}
-      </div>
+</>)}
 
-      {/* SECTION 3: Context Sub-Mode Panel */}
-      {studio3d.subMode === "model" && <SpriteObjectPanel node={activeNode} />}
-      {studio3d.subMode === "model" && <ModifierPanel node={activeNode} />}
+{activeTab === "sprite" && studio3d.subMode === "model" && <SpriteObjectPanel node={activeNode} />}
+{activeTab === "modifiers" && studio3d.subMode === "model" && <ModifierPanel node={activeNode} />}
 
-      {studio3d.subMode === "model" && (
-        <div className="m3d-section">
-          <div className="m3d-section-header">
-            <span>Mesh Editing &amp; Symmetry</span>
-            <span className="m3d-badge-mono">{engine.selectionGranularity}</span>
-          </div>
-
+{activeTab === "tool" && studio3d.subMode === "model" && (
+<PropSection id="model-edit-mode" title="Edit Mode" badge={engine.selectionGranularity}>
           <span className="mode-hint">
             {engine.selectionGranularity === "object"
               ? "Object Mode — Tab enters Edit Mode. G / R / S grab, rotate, scale; B box select."
               : "Edit Mode — 1/2/3 vertex/edge/face · G/R/S transform · E extrude · I inset · Ctrl+B bevel · Ctrl+R loop cut · M merge · A all · X delete · Tab exits."}
           </span>
-
+</PropSection>)}
+{activeTab === "data" && studio3d.subMode === "model" && (
+<PropSection id="model-mesh" title="Mesh Editing" badge={engine.selectionGranularity}>
           {activeNode?.kind === "cuboid" && (
             <div className="m3d-list-card">
               <span className="mode-hint">
@@ -1667,8 +1675,9 @@ export function Model3DSidebar() {
             </>
           )}
 
-          <div className="m3d-sub-group">
-            <div className="m3d-sub-title">Symmetry &amp; Scene Cleanup</div>
+</PropSection>)}
+{activeTab === "scene" && studio3d.subMode === "model" && (
+<PropSection id="scene-cleanup" title="Symmetry &amp; Scene Cleanup">
             <label className="m3d-checkbox-row">
               <input
                 type="checkbox"
@@ -1701,19 +1710,11 @@ export function Model3DSidebar() {
               <Scissors size={12} />
               <span>Cull Internal Coplanar Faces</span>
             </button>
-          </div>
-        </div>
+</PropSection>
       )}
 
-      {studio3d.subMode === "tile" && (
-        <div className="m3d-section">
-          <div className="m3d-section-header">
-            <span>Crocotile 3D Stamp</span>
-            <span className="m3d-badge-mono">
-              {engine.tileCursor.plane.toUpperCase()} · {engine.tileCursor.rotation}°
-            </span>
-          </div>
-
+{activeTab === "tool" && studio3d.subMode === "tile" && (<>
+<PropSection id="tile-tileset" title="Tileset">
           <label className="m3d-field-label">
             <span>Active Tileset</span>
             <select
@@ -1781,7 +1782,8 @@ export function Model3DSidebar() {
             })}
           </div>
 
-          {/* Cursor Plane & Position */}
+</PropSection>
+<PropSection id="tile-cursor" title="Cursor &amp; Stamp" badge={`${engine.tileCursor.plane.toUpperCase()} · ${engine.tileCursor.rotation}°`}>
           <div className="m3d-field-label">
             <span>Cursor Plane</span>
             <div className="m3d-btn-grid-3">
@@ -1926,9 +1928,8 @@ export function Model3DSidebar() {
             </button>
           </div>
 
-          {/* Architectural Shapers */}
-          <div className="m3d-sub-group">
-            <div className="m3d-sub-title">Architectural Shapers</div>
+</PropSection>
+<PropSection id="tile-shapers" title="Architectural Shapers">
             <div className="m3d-btn-grid-2">
               <button
                 type="button"
@@ -1959,10 +1960,8 @@ export function Model3DSidebar() {
                 2-Step Stair
               </button>
             </div>
-          </div>
-
-          {/* 3D Prefab Stamps */}
-          <div className="m3d-sub-group">
+</PropSection>
+<PropSection id="tile-prefabs" title="Prefab Stamps">
             <div className="m3d-list-card-row">
               <span className="m3d-sub-title">
                 3D Prefabs ({engine.prefabs.length})
@@ -2045,11 +2044,8 @@ export function Model3DSidebar() {
                 ))}
               </div>
             )}
-          </div>
-
-          {/* Retro Vertex Color / AO */}
-          <div className="m3d-sub-group">
-            <div className="m3d-sub-title">Retro Vertex Color / AO</div>
+</PropSection>
+<PropSection id="tile-vertex" title="Retro Vertex Color / AO">
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <input
                 type="color"
@@ -2109,17 +2105,10 @@ export function Model3DSidebar() {
             >
               Apply Floor Contact AO
             </button>
-          </div>
-        </div>
-      )}
+</PropSection></>)}
 
-      {studio3d.subMode === "uv" && (
-        <div className="m3d-section">
-          <div className="m3d-section-header">
-            <span>Materials &amp; Pixel UVs</span>
-            <span className="m3d-badge-mono">{engine.materials.length}</span>
-          </div>
-
+{activeTab === "material" && studio3d.subMode === "uv" && (<>
+<PropSection id="uv-materials" title="Materials" badge={engine.materials.length}>
           <div className="m3d-btn-grid-2">
             <button
               type="button"
@@ -2199,8 +2188,9 @@ export function Model3DSidebar() {
             })}
           </div>
 
-          {activeMaterial && (
-            <div className="m3d-sub-group">
+</PropSection>
+{activeMaterial && (
+<PropSection id="uv-material-settings" title="Material Settings">
               <label className="m3d-field-label">
                 <span>Material Name</span>
                 <input
@@ -2349,10 +2339,12 @@ export function Model3DSidebar() {
               >
                 Assign Material to Selected Node / Faces
               </button>
-            </div>
-          )}
+</PropSection>
+)}
+</>)}
 
-          <div className="m3d-sub-group">
+{activeTab === "data" && studio3d.subMode === "uv" && (
+<PropSection id="uv-tools" title="Pixel UVs">
             <div className="m3d-btn-grid-2">
               <button
                 type="button"
@@ -2374,18 +2366,11 @@ export function Model3DSidebar() {
                 <span>Toggle 2D UV Drawer</span>
               </button>
             </div>
-          </div>
-        </div>
-      )}
+</PropSection>)}
 
-      {studio3d.subMode === "paint" && (
+{activeTab === "tool" && studio3d.subMode === "paint" && (
         <>
-          <div className="m3d-section">
-            <div className="m3d-section-header">
-              <span>3D Viewport Paint</span>
-              <span className="m3d-badge-mono">{studio3d.paint3dTool}</span>
-            </div>
-
+<PropSection id="paint-brush" title="3D Viewport Paint" badge={studio3d.paint3dTool}>
             <div className="m3d-btn-grid-3">
               {(
                 [
@@ -2467,18 +2452,14 @@ export function Model3DSidebar() {
             <div className="mode-hint">
               Active FG: <span className="m3d-badge-mono">{primaryColor}</span> · Alt+Drag to orbit
             </div>
-          </div>
+</PropSection>
 
-          <ColorPalettePanel />
+<PropSection id="paint-color" title="Color &amp; Palette"><ColorPalettePanel /></PropSection>
         </>
       )}
 
-      {studio3d.subMode === "animate" && (
-        <div className="m3d-section">
-          <div className="m3d-section-header">
-            <span>Pivot Animation Clips</span>
-            <span className="m3d-badge-mono">{engine.clips.length}</span>
-          </div>
+{activeTab === "animation" && (<>
+<PropSection id="anim-clips" title="Pivot Animation Clips" badge={engine.clips.length}>
 
           <div className="m3d-btn-grid-2">
             <button
@@ -2547,8 +2528,9 @@ export function Model3DSidebar() {
             </div>
           )}
 
-          {activeClip && (
-            <div className="m3d-sub-group">
+</PropSection>
+{activeClip && (
+<PropSection id="anim-clip" title="Clip Settings">
               <label className="m3d-field-label">
                 <span>Clip Name</span>
                 <input
@@ -2617,10 +2599,10 @@ export function Model3DSidebar() {
                 />
                 <span>Loop Clip</span>
               </label>
-            </div>
+</PropSection>
           )}
 
-          <div className="m3d-sub-group">
+<PropSection id="anim-keys" title="Keyframes &amp; Onion Skin">
             <div className="m3d-btn-grid-2">
               <button
                 type="button"
@@ -2677,17 +2659,10 @@ export function Model3DSidebar() {
                 <span>Onion Skin</span>
               </label>
             </div>
-          </div>
-        </div>
-      )}
+</PropSection></>)}
 
-      {studio3d.subMode === "bake" && (
-        <div className="m3d-section">
-          <div className="m3d-section-header">
-            <span>3D Export &amp; 2D Baker</span>
-          </div>
-
-          <div className="m3d-sub-title">3D Game Export</div>
+{activeTab === "output" && (<>
+<PropSection id="bake-export" title="3D Game Export">
           <label className="m3d-field-label">
             <span>Scale Preset</span>
             <select
@@ -2747,8 +2722,8 @@ export function Model3DSidebar() {
             </button>
           </div>
 
-          <div className="m3d-sub-group">
-            <div className="m3d-sub-title">3D → 2D Sprite &amp; Turntable Baker</div>
+</PropSection>
+<PropSection id="bake-baker" title="3D → 2D Sprite &amp; Turntable Baker">
 
             <div className="m3d-inline-pair">
               <label className="m3d-field-label">
@@ -2911,9 +2886,7 @@ export function Model3DSidebar() {
               <Grid size={12} />
               <span>Bake 3D Chunk to Tileset ({bakeTilesetRots}×)</span>
             </button>
-          </div>
-        </div>
-      )}
+</PropSection></>)}</div></div>
     </div>
   );
 }

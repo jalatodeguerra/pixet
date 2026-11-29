@@ -738,3 +738,119 @@
   background: var(--bg-surface);
   border: 1px solid #c9822b;
 }
+
+/* ---- Properties editor (Blender-style tab strip + tabbed content) ---- */
+.m3d-sidebar {
+  overflow: hidden;
+}
+
+.m3d-outliner-section {
+  flex: 0 1 auto;
+  max-height: 42%;
+  min-height: 80px;
+  overflow-y: auto;
+  border-bottom: 2px solid var(--border-strong);
+}
+
+.m3d-props {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+}
+
+.m3d-props-tabs {
+  flex: 0 0 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 3px;
+  background: var(--bg-root);
+  border-right: 1px solid var(--border-subtle);
+  overflow-y: auto;
+}
+
+.m3d-props-tab-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.m3d-props-tab {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.m3d-props-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.m3d-props-tab.active {
+  background: var(--bg-surface);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.m3d-props-body {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.m3d-props-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: var(--fs-sm, 12px);
+  font-weight: 600;
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.m3d-props-header-icon {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.m3d-props-header-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m3d-prop-section-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.m3d-prop-section-toggle:hover {
+  color: var(--text-primary);
+}
+
+.m3d-prop-section .m3d-section-header {
+  gap: 6px;
+}

@@ -31,6 +31,7 @@ import {
 import type { ModelModifier, ModifierType } from "../../engine/model3d/modifiers";
 import type { Model3DEngine } from "../../engine/model3d/Model3DEngine";
 import type { ModelNode } from "../../engine/model3d/types";
+import { PropSection } from "./PropertiesEditor";
 import { setNodeModifiersWithSprite } from "./spriteObjects";
 
 interface NumFieldProps {
@@ -525,10 +526,7 @@ export function ModifierPanel({ node }: { node: ModelNode | null | undefined }) 
 
   if (node.kind === "cuboid") {
     return (
-      <div className="m3d-section" data-testid="modifier-panel">
-        <div className="m3d-section-header">
-          <span>Modifiers</span>
-        </div>
+      <PropSection id="modifiers" title="Modifiers" testId="modifier-panel">
         <span className="mode-hint">Modifiers need a mesh. Convert this cuboid to a mesh first.</span>
         <button
           type="button"
@@ -546,7 +544,7 @@ export function ModifierPanel({ node }: { node: ModelNode | null | undefined }) 
         >
           Convert to Mesh
         </button>
-      </div>
+      </PropSection>
     );
   }
 
@@ -562,11 +560,7 @@ export function ModifierPanel({ node }: { node: ModelNode | null | undefined }) 
     });
 
   return (
-    <div className="m3d-section" data-testid="modifier-panel">
-      <div className="m3d-section-header">
-        <span>Modifiers</span>
-        <span className="m3d-badge-mono">{mods.length}</span>
-      </div>
+    <PropSection id="modifiers" title="Modifiers" badge={mods.length} testId="modifier-panel">
 
       <div className="m3d-mod-add">
         <Plus size={12} />
@@ -632,6 +626,6 @@ export function ModifierPanel({ node }: { node: ModelNode | null | undefined }) 
           Apply All
         </button>
       )}
-    </div>
+    </PropSection>
   );
 }
