@@ -28,11 +28,12 @@ test("entry ids are unique and cover all sprite modes and sub-modes", () => {
   const subs = STUDIO3D_FLAT_MODES.filter((e) => e.subMode).map((e) => e.subMode);
   assert.deepEqual([...subs].sort(), ["animate", "bake", "model", "paint", "tile", "uv"]);
   const sprites = STUDIO3D_FLAT_MODES.filter((e) => e.spriteMode).map((e) => e.spriteMode);
-  assert.deepEqual([...sprites].sort(), ["extruded", "rig", "stack"]);
+  assert.deepEqual([...sprites].sort(), ["rig"]);
 });
 
 test("legacy persisted state maps to expected entries", () => {
-  assert.equal(getStudio3DFlatMode({ ...base, mode: "stack" }), "stack");
+  assert.equal(getStudio3DFlatMode({ ...base, mode: "stack" }), "model");
+  assert.equal(getStudio3DFlatMode(base), "model");
   assert.equal(getStudio3DFlatMode({ ...base, mode: "rig" }), "rigPreview");
   assert.equal(
     getStudio3DFlatMode({ workspaceKind: "lowpoly3d", mode: "stack", subMode: "uv" }),
@@ -45,9 +46,9 @@ test("patches only touch the fields the mode owns", () => {
     workspaceKind: "lowpoly3d",
     subMode: "paint",
   });
-  assert.deepEqual(studio3DFlatModePatch("stack"), {
+  assert.deepEqual(studio3DFlatModePatch("rigPreview"), {
     workspaceKind: "sprite25d",
-    mode: "stack",
+    mode: "rig",
   });
 });
 

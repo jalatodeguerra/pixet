@@ -1,4 +1,5 @@
 import { cloneModifiers } from "./modifierTypes.ts";
+import type { ModelModifier } from "./modifierTypes.ts";
 import type {
   ColliderKind,
   CuboidData,
@@ -8,6 +9,7 @@ import type {
   ModelAnimationClip,
   ModelMaterial,
   ModelNode,
+  ModelSpriteSource,
   PolyFace,
   PolyMeshData,
   SelectionGranularity,
@@ -144,6 +146,13 @@ export function clonePolyMeshData(m: PolyMeshData): PolyMeshData {
   };
 }
 
+export function cloneSpriteSource(s: ModelSpriteSource): ModelSpriteSource {
+  return {
+    ...(s.layerIds ? { layerIds: [...s.layerIds] } : {}),
+    ...(s.frameIndex !== undefined && s.frameIndex !== null ? { frameIndex: s.frameIndex } : {}),
+  };
+}
+
 export function cloneModelNode(n: ModelNode): ModelNode {
   return {
     id: n.id,
@@ -160,6 +169,7 @@ export function cloneModelNode(n: ModelNode): ModelNode {
     ...(n.modifiers && n.modifiers.length > 0
       ? { modifiers: cloneModifiers(n.modifiers) }
       : {}),
+    ...(n.sprite ? { sprite: cloneSpriteSource(n.sprite) } : {}),
   };
 }
 
@@ -236,6 +246,8 @@ export interface AddNodeOptions {
   transform?: Partial<Transform3D>;
   cuboid?: CuboidData;
   mesh?: PolyMeshData;
+  modifiers?: ModelModifier[];
+  sprite?: ModelSpriteSource;
 }
 
 export class Model3DEngine {
@@ -369,6 +381,12 @@ export class Model3DEngine {
           ? clonePolyMeshData(options.mesh ?? { vertices: [], faces: [] })
           : undefined,
     };
+    if (options.kind === "mesh") {
+      if (options.modifiers && options.modifiers.length > 0) {
+        node.modifiers = cloneModifiers(options.modifiers);
+      }
+      if (options.sprite) node.sprite = cloneSpriteSource(options.sprite);
+    }
 
     this.nodes.push(node);
     this.selectNodes([node.id], node.id);
@@ -412,6 +430,9 @@ export class Model3DEngine {
     if (patch.modifiers !== undefined && node.kind === "mesh") {
       if (patch.modifiers.length > 0) node.modifiers = cloneModifiers(patch.modifiers);
       else delete node.modifiers;
+    }
+    if (patch.sprite !== undefined && node.kind === "mesh") {
+      node.sprite = cloneSpriteSource(patch.sprite);
     }
 
     this.bumpVersion();

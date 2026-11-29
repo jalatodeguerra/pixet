@@ -14,25 +14,33 @@
 
 import { cloneModelNode, clonePolyFace, clonePolyMeshData } from "./Model3DEngine.ts";
 import { bevelEdges, computeFaceNormal } from "./meshOps.ts";
-import { cloneModifiers } from "./modifierTypes.ts";
+import { cloneModifiers, isSpriteModifierType } from "./modifierTypes.ts";
 import type {
   ArrayModifier,
   BevelModifier,
   MirrorModifier,
   ModelModifier,
   SolidifyModifier,
+  SpriteExtrudeModifier,
+  SpriteShapeModifier,
+  SpriteStackModifier,
   SubdivideModifier,
 } from "./modifierTypes.ts";
-import type { ModelNode, PolyFace, PolyMeshData, Vec2, Vec3 } from "./types.ts";
+import { getSpritePixelResolver, spriteRevisionKey } from "./spritePixels.ts";
+import { extrudeSprite, shapeSprite, stackSprite } from "./spriteMesh.ts";
+import type { ModelNode, ModelSpriteSource, PolyFace, PolyMeshData, Vec2, Vec3 } from "./types.ts";
 
 export {
   MODIFIER_LABELS,
   MODIFIER_LIMITS,
   MODIFIER_TYPES,
+  SPRITE_MODIFIER_TYPES,
+  SPRITE_SHAPE_MODIFIER_KINDS,
   cloneModifier,
   cloneModifiers,
   createModifier,
   duplicateModifier,
+  isSpriteModifierType,
   moveModifier,
   removeModifier,
   sanitizeModifiers,
@@ -45,6 +53,10 @@ export type {
   ModelModifier,
   ModifierType,
   SolidifyModifier,
+  SpriteExtrudeModifier,
+  SpriteShapeModifier,
+  SpriteShapeModifierKind,
+  SpriteStackModifier,
   SubdivideModifier,
   TriangulateModifier,
 } from "./modifierTypes.ts";
@@ -59,6 +71,8 @@ export interface EvaluateModifierOptions {
   pivot?: Vec3;
   /** Output face cap; default MAX_MODIFIER_FACES. */
   maxFaces?: number;
+  /** Sprite pixel source for the generator modifiers (node.sprite). */
+  sprite?: ModelSpriteSource;
 }
 
 export interface EvaluateModifierResult {
@@ -550,8 +564,18 @@ function applyTriangulate(mesh: PolyMeshData, id: string, maxFaces: number): Pol
 // Stack evaluation
 // ---------------------------------------------------------------------------
 
-function applyOne(mesh: PolyMeshData, m: ModelModifier, pivot: Vec3, maxFaces: number): PolyMeshData | null {
+function applyOne(
+  mesh: PolyMeshData,
+  m: ModelModifier,
+  pivot: Vec3,
+  maxFaces: number,
+  sprite: ModelSpriteSource | undefined
+): PolyMeshData | null {
   switch (m.type) {
+    case "spriteExtrude":
+    case "spriteStack":
+    case "spriteShape":
+      return applySpriteGenerator(mesh, m, maxFaces, sprite);
     case "mirror":
       return applyMirror(mesh, m, pivot, maxFaces);
     case "array":
@@ -565,6 +589,30 @@ function applyOne(mesh: PolyMeshData, m: ModelModifier, pivot: Vec3, maxFaces: n
     case "triangulate":
       return applyTriangulate(mesh, m.id, maxFaces);
   }
+}
+
+/**
+ * Sprite generators replace the incoming card with generated geometry. Without a sprite
+ * source or resolver (or an empty sprite) they pass the mesh through unchanged.
+ */
+function applySpriteGenerator(
+  mesh: PolyMeshData,
+  m: SpriteExtrudeModifier | SpriteStackModifier | SpriteShapeModifier,
+  maxFaces: number,
+  sprite: ModelSpriteSource | undefined
+): PolyMeshData | null {
+  const resolver = getSpritePixelResolver();
+  if (!sprite || !resolver) return mesh;
+  if (m.type === "spriteStack") {
+    const layers = resolver.layers(sprite);
+    if (layers.length === 0) return mesh;
+    const out = stackSprite(mesh, layers, m, maxFaces);
+    return out === undefined ? mesh : out;
+  }
+  const px = resolver.composite(sprite);
+  if (!px) return mesh;
+  const out = m.type === "spriteExtrude" ? extrudeSprite(mesh, px, m, maxFaces) : shapeSprite(mesh, px, m, maxFaces);
+  return out === undefined ? mesh : out;
 }
 
 function ensureUniqueFaceIds(mesh: PolyMeshData): void {
@@ -591,7 +639,7 @@ export function evaluateModifierStackDetailed(
   for (const m of modifiers) {
     if (!isModifierActive(m, opts.context)) continue;
     const src: PolyMeshData = cur ?? mesh;
-    const next = applyOne(src, m, pivot, maxFaces);
+    const next = applyOne(src, m, pivot, maxFaces, opts.sprite);
     if (!next || next.faces.length > maxFaces) {
       truncated = true;
       break;
@@ -644,6 +692,7 @@ function bakePrefix(node: ModelNode, count: number): ModelNode {
   const mesh = evaluateModifierStack(node.mesh as PolyMeshData, prefix, {
     context: "export",
     pivot: node.transform.pivot,
+    sprite: node.sprite,
   });
   const next = cloneModelNode(node);
   next.mesh = mesh;
@@ -697,11 +746,12 @@ function getCachedEntry(
   context: ModifierContext
 ): CacheEntry | null {
   if (!mods.some((m) => isModifierActive(m, context))) return null;
-  const key = `${meshFingerprint(mesh)}|${node.transform.pivot.join(",")}|${JSON.stringify(mods)}`;
+  const spriteKey = mods.some((m) => isSpriteModifierType(m.type)) ? spriteRevisionKey(node.sprite) : "";
+  const key = `${meshFingerprint(mesh)}|${node.transform.pivot.join(",")}|${JSON.stringify(mods)}|${spriteKey}`;
   const bucket = evalCache.get(mesh) ?? {};
   const hit = bucket[context];
   if (hit && hit.key === key) return hit;
-  const res = evaluateModifierStackDetailed(mesh, mods, { context, pivot: node.transform.pivot });
+  const res = evaluateModifierStackDetailed(mesh, mods, { context, pivot: node.transform.pivot, sprite: node.sprite });
   const entry: CacheEntry = { key, mesh: res.mesh, truncated: res.truncated };
   bucket[context] = entry;
   evalCache.set(mesh, bucket);

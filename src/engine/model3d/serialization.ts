@@ -23,6 +23,7 @@ import type {
   ModelMaterial,
   ModelMaterialSource,
   ModelNode,
+  ModelSpriteSource,
   PolyFace,
   PolyMeshData,
   SelectionGranularity,
@@ -232,6 +233,18 @@ function parseCollider(v: unknown): ColliderKind {
   return "none";
 }
 
+function parseSpriteSource(raw: unknown): ModelSpriteSource | undefined {
+  if (!isRecord(raw)) return undefined;
+  const out: ModelSpriteSource = {};
+  if (Array.isArray(raw.layerIds)) {
+    out.layerIds = raw.layerIds.filter((v): v is string => typeof v === "string" && v.length > 0);
+  }
+  if (typeof raw.frameIndex === "number" && Number.isFinite(raw.frameIndex) && raw.frameIndex >= 0) {
+    out.frameIndex = Math.floor(raw.frameIndex);
+  }
+  return out;
+}
+
 function parseNode(raw: unknown, idx: number): ModelNode | null {
   if (!isRecord(raw)) return null;
   const kind =
@@ -262,6 +275,9 @@ function parseNode(raw: unknown, idx: number): ModelNode | null {
     mesh: kind === "mesh" ? parsePolyMesh(raw.mesh) : undefined,
     ...(kind === "mesh" && sanitizeModifiers(raw.modifiers).length > 0
       ? { modifiers: sanitizeModifiers(raw.modifiers) }
+      : {}),
+    ...(kind === "mesh" && parseSpriteSource(raw.sprite)
+      ? { sprite: parseSpriteSource(raw.sprite) as ModelSpriteSource }
       : {}),
   };
 }

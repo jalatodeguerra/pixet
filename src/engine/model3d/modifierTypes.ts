@@ -51,7 +51,72 @@ export interface TriangulateModifier extends ModifierBase {
   type: "triangulate";
 }
 
+export type SpriteExtrudeProfile = "slab" | "bevel" | "pillow" | "heightmap";
+
+/** Replaces the sprite card with front/back faces over the opaque pixels plus side walls. */
+export interface SpriteExtrudeModifier extends ModifierBase {
+  type: "spriteExtrude";
+  depthPx: number; // 0..32 (0 = single-sided card of opaque runs)
+  profile: SpriteExtrudeProfile;
+  alphaThreshold: number; // 1..255, pixels with alpha >= threshold are opaque
+}
+
+/** One horizontal slice per visible Draw layer, stacked along +Y. */
+export interface SpriteStackModifier extends ModifierBase {
+  type: "spriteStack";
+  sliceSpacingPx: number;
+  alphaThreshold: number;
+  /** Draw layer id -> draw-canvas material id holding that layer's texture. */
+  layerMaterials: Record<string, string>;
+}
+
+export type SpriteShapeModifierKind =
+  | "card"
+  | "triangleCard"
+  | "sphere"
+  | "ellipsoid"
+  | "icosphere"
+  | "capsule"
+  | "cylinder"
+  | "cone"
+  | "prism"
+  | "pyramid"
+  | "wedge";
+
+export const SPRITE_SHAPE_MODIFIER_KINDS: readonly SpriteShapeModifierKind[] = [
+  "card",
+  "triangleCard",
+  "sphere",
+  "ellipsoid",
+  "icosphere",
+  "capsule",
+  "cylinder",
+  "cone",
+  "prism",
+  "pyramid",
+  "wedge",
+];
+
+/** Wraps the sprite around a primitive solid (front = sprite, back = mirrored sprite). */
+export interface SpriteShapeModifier extends ModifierBase {
+  type: "spriteShape";
+  shape: SpriteShapeModifierKind;
+  /** Size in sprite pixels; 0 = auto from the sprite's opaque bounds. */
+  sizeX: number;
+  sizeY: number;
+  sizeZ: number;
+  segments: number;
+  rings: number;
+  apex: "up" | "down";
+  /** Drop faces whose texel is transparent so the solid follows the sprite silhouette. */
+  clipToAlpha: boolean;
+  alphaThreshold: number;
+}
+
+export type SpriteModifier = SpriteExtrudeModifier | SpriteStackModifier | SpriteShapeModifier;
+
 export type ModelModifier =
+  | SpriteModifier
   | MirrorModifier
   | ArrayModifier
   | SubdivideModifier
@@ -68,7 +133,21 @@ export const MODIFIER_TYPES: readonly ModifierType[] = [
   "solidify",
   "bevel",
   "triangulate",
+  "spriteExtrude",
+  "spriteStack",
+  "spriteShape",
 ];
+
+/** Generator modifiers that read the sprite's Draw pixels (shown under "Sprite" in menus). */
+export const SPRITE_MODIFIER_TYPES: readonly ModifierType[] = [
+  "spriteExtrude",
+  "spriteStack",
+  "spriteShape",
+];
+
+export function isSpriteModifierType(t: ModifierType): boolean {
+  return (SPRITE_MODIFIER_TYPES as readonly string[]).includes(t);
+}
 
 export const MODIFIER_LABELS: Record<ModifierType, string> = {
   mirror: "Mirror",
@@ -77,12 +156,18 @@ export const MODIFIER_LABELS: Record<ModifierType, string> = {
   solidify: "Solidify",
   bevel: "Bevel",
   triangulate: "Triangulate",
+  spriteExtrude: "Sprite Extrude",
+  spriteStack: "Sprite Stack",
+  spriteShape: "Sprite Shape",
 };
 
 export const MODIFIER_LIMITS = {
   maxArrayCount: 128,
   maxSubdivideLevels: 3,
   maxModifiersPerNode: 32,
+  maxSpriteDepthPx: 32,
+  maxSpriteSliceSpacingPx: 16,
+  maxSpriteShapeSize: 96,
 } as const;
 
 let modifierSeq = 0;
@@ -126,6 +211,24 @@ export function createModifier(type: ModifierType): ModelModifier {
       return { ...base, type, widthPx: 1, angleDeg: 30 };
     case "triangulate":
       return { ...base, type };
+    case "spriteExtrude":
+      return { ...base, type, depthPx: 4, profile: "slab", alphaThreshold: 128 };
+    case "spriteStack":
+      return { ...base, type, sliceSpacingPx: 1, alphaThreshold: 128, layerMaterials: {} };
+    case "spriteShape":
+      return {
+        ...base,
+        type,
+        shape: "sphere",
+        sizeX: 0,
+        sizeY: 0,
+        sizeZ: 0,
+        segments: 12,
+        rings: 8,
+        apex: "up",
+        clipToAlpha: false,
+        alphaThreshold: 128,
+      };
   }
 }
 
@@ -139,6 +242,8 @@ export function cloneModifier(m: ModelModifier): ModelModifier {
         relativeOffset: [...m.relativeOffset] as ModifierVec3,
         constantOffsetPx: [...m.constantOffsetPx] as ModifierVec3,
       };
+    case "spriteStack":
+      return { ...m, layerMaterials: { ...m.layerMaterials } };
     default:
       return { ...m };
   }
@@ -236,6 +341,55 @@ export function sanitizeModifiers(raw: unknown): ModelModifier[] {
       case "triangulate":
         out.push({ ...def, ...base });
         break;
+      case "spriteExtrude": {
+        const prof = item.profile;
+        out.push({
+          ...def,
+          ...base,
+          depthPx: num(item.depthPx, def.depthPx, 0, MODIFIER_LIMITS.maxSpriteDepthPx),
+          profile:
+            prof === "slab" || prof === "bevel" || prof === "pillow" || prof === "heightmap"
+              ? prof
+              : def.profile,
+          alphaThreshold: Math.round(num(item.alphaThreshold, def.alphaThreshold, 1, 255)),
+        });
+        break;
+      }
+      case "spriteStack": {
+        const lm: Record<string, string> = {};
+        if (isRec(item.layerMaterials)) {
+          for (const [k, v] of Object.entries(item.layerMaterials)) {
+            if (typeof v === "string" && v) lm[k] = v;
+          }
+        }
+        out.push({
+          ...def,
+          ...base,
+          sliceSpacingPx: num(item.sliceSpacingPx, def.sliceSpacingPx, 0.25, MODIFIER_LIMITS.maxSpriteSliceSpacingPx),
+          alphaThreshold: Math.round(num(item.alphaThreshold, def.alphaThreshold, 1, 255)),
+          layerMaterials: lm,
+        });
+        break;
+      }
+      case "spriteShape": {
+        const maxSize = MODIFIER_LIMITS.maxSpriteShapeSize;
+        out.push({
+          ...def,
+          ...base,
+          shape: (SPRITE_SHAPE_MODIFIER_KINDS as readonly unknown[]).includes(item.shape)
+            ? (item.shape as SpriteShapeModifierKind)
+            : def.shape,
+          sizeX: Math.round(num(item.sizeX, def.sizeX, 0, maxSize)),
+          sizeY: Math.round(num(item.sizeY, def.sizeY, 0, maxSize)),
+          sizeZ: Math.round(num(item.sizeZ, def.sizeZ, 0, maxSize)),
+          segments: Math.round(num(item.segments, def.segments, 3, 24)),
+          rings: Math.round(num(item.rings, def.rings, 2, 16)),
+          apex: item.apex === "down" ? "down" : "up",
+          clipToAlpha: bool(item.clipToAlpha, def.clipToAlpha),
+          alphaThreshold: Math.round(num(item.alphaThreshold, def.alphaThreshold, 1, 255)),
+        });
+        break;
+      }
     }
   }
   return out;

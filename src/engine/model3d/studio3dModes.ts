@@ -6,8 +6,6 @@ import type { Model3DSubMode, Studio3DWorkspaceKind } from "./types.ts";
 export type Studio3DSpriteMode = "extruded" | "stack" | "rig";
 
 export type Studio3DFlatMode =
-  | "extrude"
-  | "stack"
   | "rigPreview"
   | "model"
   | "tile"
@@ -35,20 +33,6 @@ export interface Studio3DFlatModeEntry {
 
 export const STUDIO3D_FLAT_MODES: readonly Studio3DFlatModeEntry[] = [
   {
-    id: "extrude",
-    label: "Sprite Extrude",
-    hint: "Extruded 2.5D sprite with volumetric side walls",
-    kind: "sprite25d",
-    spriteMode: "extruded",
-  },
-  {
-    id: "stack",
-    label: "Sprite Stack",
-    hint: "Sprite stacking, bottom-to-top layers",
-    kind: "sprite25d",
-    spriteMode: "stack",
-  },
-  {
     id: "rigPreview",
     label: "Rig Preview",
     hint: "Orbit and bake the rigged 3D skeleton",
@@ -65,9 +49,20 @@ export const STUDIO3D_FLAT_MODES: readonly Studio3DFlatModeEntry[] = [
 
 export function getStudio3DFlatMode(s: Studio3DModeFields): Studio3DFlatMode {
   if (s.workspaceKind === "lowpoly3d") return s.subMode;
-  if (s.mode === "stack") return "stack";
   if (s.mode === "rig") return "rigPreview";
-  return "extrude";
+  // Sprite Extrude / Sprite Stack were merged into Model (sprite objects + modifiers).
+  return "model";
+}
+
+/**
+ * Migrates saved / default mode fields: the removed Sprite Extrude and Sprite Stack modes open
+ * Model instead. Rig Preview and low-poly states are returned unchanged.
+ */
+export function migrateStudio3DModeFields(s: Studio3DModeFields): Studio3DModeFields {
+  if (s.workspaceKind === "sprite25d" && s.mode !== "rig") {
+    return { ...s, workspaceKind: "lowpoly3d" };
+  }
+  return s;
 }
 
 /** The store patch that selects a flat mode. Fields not owned by the mode are left alone. */
@@ -76,11 +71,11 @@ export function studio3DFlatModePatch(
 ): Pick<Studio3DModeFields, "workspaceKind"> &
   Partial<Pick<Studio3DModeFields, "mode" | "subMode">> {
   const entry = STUDIO3D_FLAT_MODES.find((e) => e.id === id);
-  if (!entry) return { workspaceKind: "sprite25d", mode: "extruded" };
+  if (!entry) return { workspaceKind: "lowpoly3d", subMode: "model" };
   if (entry.kind === "lowpoly3d" && entry.subMode) {
     return { workspaceKind: "lowpoly3d", subMode: entry.subMode };
   }
-  return { workspaceKind: "sprite25d", mode: entry.spriteMode ?? "extruded" };
+  return { workspaceKind: "sprite25d", mode: entry.spriteMode ?? "rig" };
 }
 
 /** Timeline is hidden in low-poly 3D except the Animate mode. */
