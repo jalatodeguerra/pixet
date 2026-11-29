@@ -12,6 +12,7 @@ import {
   bringPanelToFrontState,
   clampDockWidth,
   clampTimelineHeight,
+  clampOutlinerRatio,
   createDefaultPanelLayout,
   createLayoutSnapshot,
   DEFAULT_LEFT_PANEL_WIDTH,
@@ -158,6 +159,7 @@ function layoutOf(s: {
   hiddenPanels: PanelLayoutState["hiddenPanels"];
   areas: PanelLayoutState["areas"];
   properties: PanelLayoutState["properties"];
+  outlinerRatio: number;
 }): PanelLayoutState {
   return {
     detachedPanels: s.detachedPanels,
@@ -166,6 +168,7 @@ function layoutOf(s: {
     hiddenPanels: s.hiddenPanels,
     areas: s.areas,
     properties: s.properties,
+    outlinerRatio: s.outlinerRatio,
   };
 }
 
@@ -905,6 +908,7 @@ interface EditorState {
   hiddenPanels: Partial<Record<PanelId, boolean>>;
   areas: AreasState;
   properties: PropertiesPrefs;
+  outlinerRatio: number;
   savedLayouts: SavedLayout[];
   saveLayoutModalOpen: boolean;
   studio3d: Studio3DState;
@@ -1221,6 +1225,8 @@ interface EditorState {
   resetWorkspaceLayout: (mode: WorkspaceMode) => void;
   setPropertiesTabFor: (subMode: Model3DSubMode, tab: PropertiesTabId) => void;
   togglePropertiesSection: (sectionId: string) => void;
+  /** Persists the 3D Studio Outliner / Properties split (clamped; no arg resets). */
+  setOutlinerRatio: (ratio?: number) => void;
   setSidebarAreaEditor: (mode: WorkspaceMode, id: AreaEditorId) => void;
   setBottomAreaEditor: (mode: WorkspaceMode, index: number, id: AreaEditorId) => void;
   splitBottomArea: (mode: WorkspaceMode) => void;
@@ -1642,6 +1648,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   hiddenPanels: initialPanelLayout.hiddenPanels,
   areas: initialPanelLayout.areas,
   properties: initialPanelLayout.properties,
+  outlinerRatio: initialPanelLayout.outlinerRatio,
   savedLayouts: loadSavedLayouts(),
   saveLayoutModalOpen: false,
   studio3d: { ...DEFAULT_STUDIO3D_STATE },
@@ -3026,6 +3033,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const properties = toggleSectionCollapsed(s.properties, sectionId);
       savePanelLayout({ ...layoutOf(s), properties });
       return { properties };
+    }),
+  setOutlinerRatio: (ratio) =>
+    set((s) => {
+      const outlinerRatio = clampOutlinerRatio(ratio);
+      if (outlinerRatio === s.outlinerRatio) return s;
+      savePanelLayout({ ...layoutOf(s), outlinerRatio });
+      return { outlinerRatio };
     }),
   resetWorkspaceLayout: (mode) =>
     set((s) => {

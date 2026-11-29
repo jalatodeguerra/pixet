@@ -745,11 +745,13 @@
 }
 
 .m3d-outliner-section {
-  flex: 0 1 auto;
-  max-height: 42%;
+  flex: 0 0 34%;
   min-height: 80px;
   overflow-y: auto;
-  border-bottom: 2px solid var(--border-strong);
+}
+
+.m3d-outliner-splitter {
+  touch-action: none;
 }
 
 .m3d-props {
