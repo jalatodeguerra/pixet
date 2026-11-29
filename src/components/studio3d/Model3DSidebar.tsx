@@ -11,6 +11,7 @@ import {
   FlipHorizontal2,
   FolderPlus,
   Grid,
+  ImagePlus,
   KeyRound,
   LayoutGrid,
   Lock,
@@ -96,6 +97,8 @@ import {
 import type { Tileset } from "../../engine/tiles/Tileset";
 import { useEditorStore } from "../../store/editorStore";
 import { ModifierPanel } from "./ModifierPanel";
+import { SpriteObjectPanel } from "./SpriteObjectPanel";
+import { addSpriteFromDraw } from "./spriteObjects";
 import { ColorPalettePanel } from "../draw/ColorPalettePanel";
 import { downloadExportedModelAction, type ExportScalePreset } from "./three/modelExporter";
 import {
@@ -627,6 +630,16 @@ export function Model3DSidebar() {
               onClick={() => handleAddPrimitive("cuboid")}
             >
               <Box size={12} />
+            </button>
+            <button
+              type="button"
+              className="icon-action-btn"
+              style={{ width: 20, height: 20 }}
+              title="Add Sprite from Draw"
+              aria-label="Add Sprite from Draw"
+              onClick={() => addSpriteFromDraw()}
+            >
+              <ImagePlus size={12} />
             </button>
             <button
               type="button"
@@ -1184,6 +1197,7 @@ export function Model3DSidebar() {
       </div>
 
       {/* SECTION 3: Context Sub-Mode Panel */}
+      {studio3d.subMode === "model" && <SpriteObjectPanel node={activeNode} />}
       {studio3d.subMode === "model" && <ModifierPanel node={activeNode} />}
 
       {studio3d.subMode === "model" && (

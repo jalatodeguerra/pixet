@@ -65,6 +65,18 @@ export interface PolyMeshData {
   faces: PolyFace[];
 }
 
+/**
+ * Marks a mesh node as a "sprite object": its pixels come from the Draw document and the
+ * sprite generator modifiers (spriteExtrude / spriteStack / spriteShape) read them through the
+ * sprite pixel resolver (see spritePixels.ts). The base mesh is a flat card.
+ */
+export interface ModelSpriteSource {
+  /** Draw layers to composite. null/undefined = every visible albedo layer. */
+  layerIds?: string[] | null;
+  /** Draw frame to read. null/undefined = the current frame. */
+  frameIndex?: number | null;
+}
+
 export interface ModelNode {
   id: string;
   name: string;
@@ -79,6 +91,8 @@ export interface ModelNode {
   mesh?: PolyMeshData;
   /** Non-destructive modifier stack (mesh nodes only). Evaluate via getEvaluatedMesh(). */
   modifiers?: ModelModifier[];
+  /** Present on sprite objects (mesh nodes whose pixels come from Draw). */
+  sprite?: ModelSpriteSource;
 }
 
 export type ModelMaterialSource =

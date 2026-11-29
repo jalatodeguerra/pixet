@@ -173,7 +173,7 @@ export function applyBoxUvLayout(
   return cuboid;
 }
 
-function buildPlaneMesh(sx: number, sz: number, materialId: string): PolyMeshData {
+export function buildPlaneMesh(sx: number, sz: number, materialId: string): PolyMeshData {
   const hx = sx / 2;
   const hz = sz / 2;
   const vertices: Vec3[] = [
@@ -241,7 +241,7 @@ function buildCrossBillboardMesh(
   return { vertices, faces };
 }
 
-function buildWedgeMesh(
+export function buildWedgeMesh(
   sx: number,
   sy: number,
   sz: number,
@@ -303,7 +303,7 @@ function buildWedgeMesh(
   return { vertices, faces };
 }
 
-function buildPrismMesh(
+export function buildPrismMesh(
   sx: number,
   sy: number,
   sz: number,
@@ -370,7 +370,7 @@ function buildPrismMesh(
   return { vertices, faces };
 }
 
-function buildCylinderMesh(
+export function buildCylinderMesh(
   sx: number,
   sy: number,
   sz: number,
@@ -457,7 +457,7 @@ function buildCylinderMesh(
   return { vertices, faces };
 }
 
-function buildConeMesh(
+export function buildConeMesh(
   sx: number,
   sy: number,
   sz: number,
@@ -517,7 +517,7 @@ function buildConeMesh(
   return { vertices, faces };
 }
 
-function buildPyramidMesh(
+export function buildPyramidMesh(
   sx: number,
   sy: number,
   sz: number,
@@ -567,7 +567,7 @@ function buildPyramidMesh(
   return { vertices, faces };
 }
 
-function buildIcosphereMesh(
+export function buildIcosphereMesh(
   sx: number,
   sy: number,
   sz: number,
@@ -1095,4 +1095,112 @@ export function instantiateStarterTemplate(
 
   engine.selectNodes([root.id], root.id);
   return created;
+}
+
+// ---------------------------------------------------------------------------
+// Round shape builders (used by the sprite shape modifier). Like the other
+// builders the mesh is centred on X/Z with its base at y = 0 and tops out at sy.
+// ---------------------------------------------------------------------------
+
+/**
+ * Latitude/longitude ellipsoid (a sphere when sx == sy == sz). `profile` optionally
+ * stretches the middle: when `capsuleRadiusY` is set, the two hemispheres have that
+ * vertical radius and the section between them is a straight cylinder wall.
+ */
+function buildLatLongMesh(
+  sx: number,
+  sy: number,
+  sz: number,
+  segments: number,
+  rings: number,
+  materialId: string,
+  idPrefix: string,
+  capsuleRadiusY?: number
+): PolyMeshData {
+  const seg = Math.max(3, Math.round(segments));
+  const ringCount = Math.max(2, Math.round(rings));
+  const hx = sx / 2;
+  const hz = sz / 2;
+  const ry = capsuleRadiusY !== undefined ? Math.min(sy / 2, capsuleRadiusY) : sy / 2;
+  const straight = Math.max(0, sy - 2 * ry);
+  // Latitude rows from the south pole to the north pole: [angle phi, y]
+  const rows: Array<{ r: number; y: number }> = [];
+  const halfRings = capsuleRadiusY !== undefined ? Math.max(1, Math.ceil(ringCount / 2)) : ringCount;
+  const lower: Array<{ r: number; y: number }> = [];
+  for (let i = 0; i <= halfRings; i++) {
+    const phi = -Math.PI / 2 + (i / halfRings) * (capsuleRadiusY !== undefined ? Math.PI / 2 : Math.PI);
+    lower.push({ r: Math.cos(phi), y: ry + Math.sin(phi) * ry });
+  }
+  if (capsuleRadiusY !== undefined) {
+    for (const p of lower) rows.push(p);
+    for (let i = straight > 1e-6 ? halfRings : halfRings - 1; i >= 0; i--) {
+      rows.push({ r: lower[i].r, y: sy - lower[i].y });
+    }
+  } else {
+    for (const p of lower) rows.push(p);
+  }
+
+  const vertices: Vec3[] = [];
+  const ringStart: number[] = [];
+  const poleIdx: Array<number | null> = [];
+  rows.forEach((row) => {
+    const isPole = row.r < 1e-6;
+    if (isPole) {
+      ringStart.push(vertices.length);
+      poleIdx.push(vertices.length);
+      vertices.push(vec3Clean(0, row.y, 0));
+    } else {
+      ringStart.push(vertices.length);
+      poleIdx.push(null);
+      for (let s = 0; s < seg; s++) {
+        const theta = (s / seg) * Math.PI * 2;
+        vertices.push(vec3Clean(hx * row.r * Math.cos(theta), row.y, -hz * row.r * Math.sin(theta)));
+      }
+    }
+  });
+
+  const faces: PolyFace[] = [];
+  const at = (ri: number, s: number): number =>
+    poleIdx[ri] !== null ? (poleIdx[ri] as number) : ringStart[ri] + (((s % seg) + seg) % seg);
+  const uvOf = (vi: number): Vec2 => uvClean(vertices[vi][0], vertices[vi][1]);
+  for (let ri = 0; ri < rows.length - 1; ri++) {
+    for (let s = 0; s < seg; s++) {
+      // Rings are CCW seen from +Y, so (a, b) along theta then up gives outward normals.
+      const a = at(ri, s);
+      const b = at(ri, s + 1);
+      const c = at(ri + 1, s + 1);
+      const d = at(ri + 1, s);
+      let verts: number[];
+      if (poleIdx[ri] !== null) verts = [a, c, d];
+      else if (poleIdx[ri + 1] !== null) verts = [a, b, d];
+      else verts = [a, b, c, d];
+      faces.push(
+        makeFace(`${idPrefix}-${ri}-${s}`, verts, verts.map(uvOf), materialId)
+      );
+    }
+  }
+  return { vertices, faces };
+}
+
+export function buildSphereMesh(
+  sx: number,
+  sy: number,
+  sz: number,
+  segments: number,
+  rings: number,
+  materialId: string
+): PolyMeshData {
+  return buildLatLongMesh(sx, sy, sz, segments, rings, materialId, "sph");
+}
+
+/** Capsule: hemispherical caps of radius min(sx, sz)/2 joined by a straight wall. */
+export function buildCapsuleMesh(
+  sx: number,
+  sy: number,
+  sz: number,
+  segments: number,
+  rings: number,
+  materialId: string
+): PolyMeshData {
+  return buildLatLongMesh(sx, sy, sz, segments, rings, materialId, "cap", Math.min(sx, sz) / 2);
 }

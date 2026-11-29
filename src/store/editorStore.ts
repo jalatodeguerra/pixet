@@ -97,6 +97,7 @@ import type {
   ShadingMode,
   Studio3DWorkspaceKind,
 } from "../engine/model3d/types.ts";
+import { migrateStudio3DModeFields } from "../engine/model3d/studio3dModes.ts";
 
 export type {
   BlendMode,
@@ -401,7 +402,8 @@ export interface Studio3DState {
 }
 
 const DEFAULT_STUDIO3D_STATE: Studio3DState = {
-  workspaceKind: "sprite25d",
+  // Sprite Extrude / Stack were merged into Model; Rig Preview is the only sprite25d mode left.
+  workspaceKind: "lowpoly3d",
   subMode: "model",
   gizmoMode: "move",
   snapPx: 1,
@@ -1649,7 +1651,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
   patchStudio3D: (patch) =>
     set((s) => {
-      const next = { ...s.studio3d, ...patch };
+      let next = { ...s.studio3d, ...patch };
+      if (patch.workspaceKind !== undefined || patch.mode !== undefined) {
+        // Legacy "sprite25d + extruded/stack" requests open Model instead.
+        next = { ...next, ...migrateStudio3DModeFields(next) };
+      }
       // Shape fields are clamped at the single store entry point (S5); the
       // renderer's normalizeSpriteShape() then resolves auto sizes.
       const shapePatch = clampSpriteShapeFields(patch);
