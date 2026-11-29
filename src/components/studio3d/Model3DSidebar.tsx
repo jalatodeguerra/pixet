@@ -104,6 +104,7 @@ import { PropSection, PropertiesTabStrip } from "./PropertiesEditor";
 import { ModifierPanel } from "./ModifierPanel";
 import { SpriteObjectPanel } from "./SpriteObjectPanel";
 import { addSpriteFromDraw } from "./spriteObjects";
+import { OutlinerSplitter } from "./OutlinerSplitter";
 import { ColorPalettePanel } from "../draw/ColorPalettePanel";
 import { downloadExportedModelAction, type ExportScalePreset } from "./three/modelExporter";
 import {
@@ -254,6 +255,10 @@ export function Model3DSidebar() {
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
   const rememberedTab = useEditorStore((s) => s.properties.tabs[s.studio3d.subMode]);
   const setPropertiesTabFor = useEditorStore((s) => s.setPropertiesTabFor);
+  const outlinerRatio = useEditorStore((s) => s.outlinerRatio);
+  const setOutlinerRatio = useEditorStore((s) => s.setOutlinerRatio);
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const [dragOutlinerRatio, setDragOutlinerRatio] = useState<number | null>(null);
   void model3dVersion;
   void tilesetVersion;
 
@@ -627,9 +632,12 @@ export function Model3DSidebar() {
   };
 
   return (
-    <div className="m3d-sidebar">
+    <div className="m3d-sidebar" ref={sidebarRef}>
       {/* SECTION 1: Scene Outliner + Add Primitives / Templates */}
-      <div className="m3d-section m3d-outliner-section">
+      <div
+        className="m3d-section m3d-outliner-section"
+        style={{ flexBasis: `${(dragOutlinerRatio ?? outlinerRatio) * 100}%` }}
+      >
         <div className="m3d-section-header">
           <span>Scene Outliner ({engine.nodes.length})</span>
           <div style={{ display: "flex", gap: 3 }}>
@@ -838,6 +846,15 @@ export function Model3DSidebar() {
       </div>
 
 {/* end outliner */}
+<OutlinerSplitter
+  containerRef={sidebarRef}
+  dragging={dragOutlinerRatio !== null}
+  onDrag={setDragOutlinerRatio}
+  onCommit={(r) => {
+    setDragOutlinerRatio(null);
+    if (r !== null) setOutlinerRatio(r);
+  }}
+/>
 <div className="m3d-props">
 <PropertiesTabStrip visible={visibleTabs} active={activeTab} onSelect={(t) => setPropertiesTabFor(studio3d.subMode, t)} />
 <div className="m3d-props-body">

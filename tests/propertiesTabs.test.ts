@@ -13,7 +13,13 @@ import {
   visiblePropertiesTabs,
 } from "../src/engine/ui/propertiesTabs.ts";
 import {
+  clampOutlinerRatio,
   createDefaultPanelLayout,
+  createLayoutSnapshot,
+  applyLayoutSnapshot,
+  DEFAULT_OUTLINER_RATIO,
+  MAX_OUTLINER_RATIO,
+  MIN_OUTLINER_RATIO,
   deserializePanelLayout,
   resetWorkspaceLayoutState,
   serializePanelLayout,
@@ -96,4 +102,33 @@ test("panel layout persists, loads legacy, resets per workspace", () => {
   assert.deepEqual(deserializePanelLayout(JSON.stringify(legacy)).properties, createDefaultPropertiesPrefs());
   assert.deepEqual(resetWorkspaceLayoutState(layout, "studio3d").properties, createDefaultPropertiesPrefs());
   assert.deepEqual(resetWorkspaceLayoutState(layout, "draw").properties, layout.properties);
+});
+
+test("outliner ratio clamps, persists, loads legacy, and resets per workspace", () => {
+  assert.equal(clampOutlinerRatio(0.5), 0.5);
+  assert.equal(clampOutlinerRatio(0), MIN_OUTLINER_RATIO);
+  assert.equal(clampOutlinerRatio(-3), MIN_OUTLINER_RATIO);
+  assert.equal(clampOutlinerRatio(0.99), MAX_OUTLINER_RATIO);
+  assert.equal(clampOutlinerRatio(Number.NaN), DEFAULT_OUTLINER_RATIO);
+  assert.equal(clampOutlinerRatio(undefined), DEFAULT_OUTLINER_RATIO);
+  assert.equal(clampOutlinerRatio("0.5"), DEFAULT_OUTLINER_RATIO);
+  assert.equal(createDefaultPanelLayout().outlinerRatio, DEFAULT_OUTLINER_RATIO);
+
+  const layout = createDefaultPanelLayout();
+  layout.outlinerRatio = 0.6;
+  assert.equal(deserializePanelLayout(serializePanelLayout(layout)).outlinerRatio, 0.6);
+  const legacy = JSON.parse(serializePanelLayout(createDefaultPanelLayout()));
+  delete legacy.outlinerRatio;
+  assert.equal(deserializePanelLayout(JSON.stringify(legacy)).outlinerRatio, DEFAULT_OUTLINER_RATIO);
+  legacy.outlinerRatio = 5;
+  assert.equal(deserializePanelLayout(JSON.stringify(legacy)).outlinerRatio, MAX_OUTLINER_RATIO);
+
+  assert.equal(resetWorkspaceLayoutState(layout, "studio3d").outlinerRatio, DEFAULT_OUTLINER_RATIO);
+  assert.equal(resetWorkspaceLayoutState(layout, "draw").outlinerRatio, 0.6);
+
+  // saved layouts carry the ratio
+  const snap = applyLayoutSnapshot(
+    createLayoutSnapshot(layout, { rightPanelWidth: 276, leftPanelWidth: 276, timelineHeight: 204 })
+  );
+  assert.equal(snap.panelLayout.outlinerRatio, 0.6);
 });

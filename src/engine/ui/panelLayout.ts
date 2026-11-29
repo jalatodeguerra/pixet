@@ -136,6 +136,18 @@ export interface PanelLayoutState {
   areas: AreasState;
   /** 3D Studio Properties editor: last tab per sub-mode + collapsed sections. */
   properties: PropertiesPrefs;
+  /** 3D Studio right panel: Outliner share of the panel height (see clampOutlinerRatio). */
+  outlinerRatio: number;
+}
+
+export const MIN_OUTLINER_RATIO = 0.15;
+export const MAX_OUTLINER_RATIO = 0.75;
+export const DEFAULT_OUTLINER_RATIO = 0.34;
+
+/** Clamps the Outliner / Properties split; invalid input yields the default. */
+export function clampOutlinerRatio(ratio: unknown): number {
+  if (typeof ratio !== "number" || !Number.isFinite(ratio)) return DEFAULT_OUTLINER_RATIO;
+  return Math.round(Math.max(MIN_OUTLINER_RATIO, Math.min(MAX_OUTLINER_RATIO, ratio)) * 1000) / 1000;
 }
 
 export const MIN_DOCK_WIDTH = 230;
@@ -183,6 +195,7 @@ export function createDefaultPanelLayout(): PanelLayoutState {
     hiddenPanels: {},
     areas: createDefaultAreas(),
     properties: createDefaultPropertiesPrefs(),
+    outlinerRatio: DEFAULT_OUTLINER_RATIO,
   };
 }
 
@@ -411,6 +424,8 @@ export function resetWorkspaceLayoutState(
     areas: resetAreas(state.areas, ws),
     properties:
       ws === "studio3d" ? createDefaultPropertiesPrefs() : state.properties,
+    outlinerRatio:
+      ws === "studio3d" ? DEFAULT_OUTLINER_RATIO : state.outlinerRatio,
     dockedPanelOrder: {
       ...state.dockedPanelOrder,
       [ws]: [...DEFAULT_DOCKED_ORDER[ws]],
@@ -558,6 +573,7 @@ function parsePanelLayoutObject(parsed: unknown): PanelLayoutState {
     hiddenPanels,
     areas: sanitizeAreas(src.areas),
     properties: sanitizePropertiesPrefs(src.properties),
+    outlinerRatio: clampOutlinerRatio(src.outlinerRatio),
   };
 }
 

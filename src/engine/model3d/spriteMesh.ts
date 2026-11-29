@@ -464,6 +464,63 @@ function flatCard(sx: number, sy: number, mat: string): PolyMeshData {
   };
 }
 
+
+function isRoundShape(shape: SpriteShapeModifier["shape"]): boolean {
+  return (
+    shape === "sphere" ||
+    shape === "ellipsoid" ||
+    shape === "icosphere" ||
+    shape === "capsule" ||
+    shape === "cylinder" ||
+    shape === "cone"
+  );
+}
+
+function newellNormal(pts: ReadonlyArray<Vec3>): Vec3 {
+  let nx = 0;
+  let ny = 0;
+  let nz = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    nx += (a[1] - b[1]) * (a[2] + b[2]);
+    ny += (a[2] - b[2]) * (a[0] + b[0]);
+    nz += (a[0] - b[0]) * (a[1] + b[1]);
+  }
+  const len = Math.hypot(nx, ny, nz) || 1;
+  return [nx / len, ny / len, nz / len];
+}
+
+/**
+ * Horizontal sprite fraction (0..1) per point for a wrap around the vertical axis. It is a
+ * triangle wave of the angle atan2(x, z): the front half (+Z) runs 0 -> 1 left to right, the back
+ * half runs 1 -> 0 (mirrored). The wave is continuous across the back seam, so faces there need
+ * no special handling. Points on the axis (poles, apexes) take the face's mean angle.
+ */
+export function wrapAroundAxis(pts: ReadonlyArray<Vec3>, sizeX: number, sizeZ: number): number[] {
+  const angles = pts.map((p): number | null => {
+    const x = p[0] / Math.max(1e-9, sizeX);
+    const z = p[2] / Math.max(1e-9, sizeZ);
+    return Math.hypot(x, z) < 1e-4 ? null : Math.atan2(x, z);
+  });
+  let sx = 0;
+  let sz = 0;
+  for (const a of angles) {
+    if (a === null) continue;
+    sx += Math.sin(a);
+    sz += Math.cos(a);
+  }
+  const mean = Math.atan2(sx, sz);
+  return angles.map((a) => triangleWave(a ?? mean));
+}
+
+function triangleWave(theta: number): number {
+  const q = Math.PI / 2;
+  if (theta > q) return 1.5 - theta / Math.PI;
+  if (theta < -q) return -0.5 - theta / Math.PI;
+  return 0.5 + theta / Math.PI;
+}
+
 export function shapeSprite(
   card: PolyMeshData,
   px: SpritePixels,
@@ -523,20 +580,41 @@ export function shapeSprite(
 
   const flipApex = m.apex === "down" && (m.shape === "cone" || m.shape === "pyramid" || m.shape === "triangleCard");
 
-  // Planar projection along Z onto the sprite's opaque box: the front shows the sprite and the
-  // back shows it mirrored (viewed from behind). Texels stay in pixel coordinates.
+  // Wrap the sprite onto the shape (texels stay in pixel coordinates of the opaque box):
+  //  - round shapes: u follows the angle around the vertical axis as a triangle wave, so the
+  //    front half (+Z) shows the sprite left to right and the back half shows it mirrored,
+  //    continuous across the sides and the back seam; v follows height.
+  //  - boxy shapes: each face is projected along its dominant normal axis (Z: front/back, X:
+  //    sides with the whole sprite width spread over the depth).
+  //  - flat horizontal faces (caps / tops / bottoms) sample the sprite's top or bottom row.
   const vertices: Vec3[] = mesh.vertices.map(([x, y, z]) => [x, flipApex ? sy - y : y, z]);
-  const project = (v: Vec3): Vec2 => [
-    box.minU + (v[0] / sizeX + 0.5) * boxW,
-    box.maxV + 1 - (v[1] / sy) * boxH,
-  ];
+  const round = isRoundShape(m.shape);
+  const vOf = (y: number): number => box.maxV + 1 - (y / sy) * boxH;
+  const uOfFrac = (t: number): number => box.minU + t * boxW;
   const maxU = px.width - 1e-3;
   const maxV = px.height - 1e-3;
   const kept: PolyFace[] = [];
   for (const face of mesh.faces) {
     const verts = flipApex ? [...face.verts].reverse() : face.verts;
-    const uvs = verts.map((vi) => project(vertices[vi]));
-    if (m.clipToAlpha) {
+    const pts = verts.map((vi) => vertices[vi]);
+    const n = newellNormal(pts);
+    let uvs: Vec2[];
+    let isCap = false;
+    if (Math.abs(n[1]) > 0.999) {
+      isCap = true;
+      const row = n[1] > 0 ? box.minV + 0.5 : box.maxV + 0.5;
+      uvs = pts.map((p): Vec2 => [uOfFrac(p[0] / sizeX + 0.5), row]);
+    } else if (round) {
+      uvs = wrapAroundAxis(pts, sizeX, sizeZ).map((t, i): Vec2 => [uOfFrac(t), vOf(pts[i][1])]);
+    } else if (Math.abs(n[2]) >= Math.abs(n[0])) {
+      // front / back (and slopes facing mostly along Z): mirrored sprite from the back
+      uvs = pts.map((p): Vec2 => [uOfFrac(p[0] / sizeX + 0.5), vOf(p[1])]);
+    } else {
+      // side walls: project along X, depth runs left to right as seen from outside
+      const sign = n[0] > 0 ? -1 : 1;
+      uvs = pts.map((p): Vec2 => [uOfFrac(0.5 + (sign * p[2]) / sizeZ), vOf(p[1])]);
+    }
+    if (m.clipToAlpha && !isCap) {
       let cu = 0;
       let cv = 0;
       for (const uv of uvs) {

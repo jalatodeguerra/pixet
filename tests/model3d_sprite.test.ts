@@ -337,3 +337,153 @@ test("applying all modifiers bakes real geometry and drops the sprite source", a
   assert.equal(baked.modifiers, undefined);
   assert.equal(baked.mesh!.faces.length, 14);
 });
+
+// ---------------------------------------------------------------------------
+// Sprite Shape wrap
+// ---------------------------------------------------------------------------
+
+function wrapMesh(shape: SpriteShapeModifier["shape"], size = 16, tweak?: (m: SpriteShapeModifier) => void): PolyMeshData {
+  installResolver({ composite: px(size, size, () => 255), layers: [], rev: Math.random() });
+  const mod = createModifier("spriteShape") as SpriteShapeModifier;
+  mod.shape = shape;
+  tweak?.(mod);
+  return getEvaluatedMesh(spriteNode([mod], size, size), "export") as PolyMeshData;
+}
+
+function centroid(mesh: PolyMeshData, f: PolyMeshData["faces"][number]): Vec3 {
+  const c: Vec3 = [0, 0, 0];
+  for (const v of f.verts) for (let k = 0; k < 3; k++) c[k] += mesh.vertices[v][k] / f.verts.length;
+  return c;
+}
+
+function cylinderSides(mesh: PolyMeshData): PolyMeshData["faces"] {
+  return mesh.faces.filter((f) => f.id.startsWith("cyl-side-"));
+}
+
+test("wrap: cylinder has no seam smear and u never jumps across the texture", () => {
+  for (const segments of [8, 12, 7]) {
+    const mesh = wrapMesh("cylinder", 16, (m) => {
+      m.segments = segments;
+    });
+    const sides = cylinderSides(mesh);
+    assert.equal(sides.length, segments);
+    for (const f of sides) {
+      const us = f.uvs.map((u) => u[0]);
+      assert.ok(Math.max(...us) - Math.min(...us) <= 8 + 1e-6, `${f.id} spans at most half the texture width`);
+    }
+    for (const f of mesh.faces) assert.ok(f.uvs.every((u) => u[0] >= -1e-6 && u[0] <= 16 + 1e-6));
+  }
+});
+
+test("wrap: cylinder front samples the sprite left to right, back is mirrored", () => {
+  const mesh = wrapMesh("cylinder");
+  const sides = cylinderSides(mesh);
+  const front = sides.filter((f) => centroid(mesh, f)[2] > 1e-3);
+  const back = sides.filter((f) => centroid(mesh, f)[2] < -1e-3);
+  assert.ok(front.length > 0 && back.length > 0);
+  const pairs = (faces: typeof sides): Array<[number, number]> =>
+    faces.flatMap((f) => f.verts.map((v, i): [number, number] => [mesh.vertices[v][0], f.uvs[i][0]]));
+  for (const group of [front, back]) {
+    // u grows with x on both sides: from behind that reads as the mirrored sprite
+    const p = pairs(group).sort((a, b) => a[0] - b[0]);
+    for (let i = 1; i < p.length; i++) assert.ok(p[i][1] >= p[i - 1][1] - 1e-6, "u monotonic in x");
+  }
+  const fp = pairs(front);
+  assert.ok(Math.min(...fp.map((q) => q[1])) < 1.5, "front starts at the left edge");
+  assert.ok(Math.max(...fp.map((q) => q[1])) > 14.5, "front ends at the right edge");
+  // a front vertex and its mirror vertex behind share u (same x, same y)
+  const uAt = new Map<string, number[]>();
+  for (const f of sides) {
+    f.verts.forEach((v, i) => {
+      const [x, y, z] = mesh.vertices[v];
+      if (Math.abs(z) < 1e-3) return;
+      const key = `${x},${y}`;
+      uAt.set(key, [...(uAt.get(key) ?? []), f.uvs[i][0]]);
+    });
+  }
+  let checked = 0;
+  for (const us of uAt.values()) {
+    if (us.length < 2) continue;
+    checked++;
+    assert.ok(Math.max(...us) - Math.min(...us) < 1e-4);
+  }
+  assert.ok(checked > 0);
+});
+
+test("wrap: cylinder side u extent is proportional to arc length", () => {
+  const mesh = wrapMesh("cylinder", 16, (m) => {
+    m.segments = 12;
+  });
+  const cx = mesh.vertices.reduce((a, v) => a + v[0], 0) / mesh.vertices.length;
+  const cz = mesh.vertices.reduce((a, v) => a + v[2], 0) / mesh.vertices.length;
+  const ratios: number[] = [];
+  for (const f of cylinderSides(mesh)) {
+    const angles = f.verts.map((v) => Math.atan2(mesh.vertices[v][0] - cx, mesh.vertices[v][2] - cz));
+    let da = Math.max(...angles) - Math.min(...angles);
+    if (da > Math.PI) da = 2 * Math.PI - da;
+    const r = Math.hypot(mesh.vertices[f.verts[0]][0] - cx, mesh.vertices[f.verts[0]][2] - cz);
+    const us = f.uvs.map((u) => u[0]);
+    ratios.push((Math.max(...us) - Math.min(...us)) / (da * r));
+  }
+  const mean = ratios.reduce((a, b) => a + b, 0) / ratios.length;
+  for (const r of ratios) assert.ok(Math.abs(r - mean) / mean < 0.02, "uniform u per arc length");
+});
+
+test("wrap: cylinder caps sample a single sprite row instead of smearing the picture", () => {
+  const mesh = wrapMesh("cylinder");
+  const top = mesh.faces.filter((f) => f.id.startsWith("cyl-top-"));
+  const bot = mesh.faces.filter((f) => f.id.startsWith("cyl-bot-"));
+  assert.ok(top.length > 0 && bot.length > 0);
+  for (const f of top) assert.ok(f.uvs.every((u) => Math.abs(u[1] - 0.5) < 1e-6));
+  for (const f of bot) assert.ok(f.uvs.every((u) => Math.abs(u[1] - 15.5) < 1e-6));
+});
+
+test("wrap: sphere, capsule, cone and icosphere stay inside the texture with small per-face u spans", () => {
+  for (const shape of ["sphere", "ellipsoid", "capsule", "cone", "icosphere"] as const) {
+    const mesh = wrapMesh(shape);
+    for (const f of mesh.faces) {
+      const us = f.uvs.map((u) => u[0]);
+      assert.ok(Math.min(...us) >= -1e-6 && Math.max(...us) <= 16 + 1e-6, `${shape} ${f.id} in range`);
+      // an icosphere triangle on the pole genuinely covers 180 degrees of the wrap
+      if (shape !== "icosphere") assert.ok(Math.max(...us) - Math.min(...us) <= 8, `${shape} ${f.id} no seam smear`);
+    }
+  }
+});
+
+test("wrap: boxy shapes project per face; sides spread the sprite over the depth", () => {
+  const prism = wrapMesh("prism");
+  const front = prism.faces.find((f) => f.id === "prism-front")!;
+  const fu = front.uvs.map((u) => u[0]);
+  assert.ok(Math.min(...fu) < 0.5 && Math.max(...fu) > 15.5);
+  const wedge = wrapMesh("wedge");
+  const left = wedge.faces.find((f) => f.id === "wedge-left")!;
+  const right = wedge.faces.find((f) => f.id === "wedge-right")!;
+  for (const f of [left, right]) {
+    const us = f.uvs.map((u) => u[0]);
+    assert.ok(Math.max(...us) - Math.min(...us) > 4, `${f.id} not collapsed to one column`);
+  }
+  // seen from outside the sprite reads left to right on both sides
+  const zOf = (mesh: PolyMeshData, f: (typeof left)): number[] => f.verts.map((v) => mesh.vertices[v][2]);
+  const slope = (f: typeof left, sign: number): number => {
+    const zs = zOf(wedge, f);
+    const us = f.uvs.map((u) => u[0]);
+    const iMaxZ = zs.indexOf(Math.max(...zs));
+    const iMinZ = zs.indexOf(Math.min(...zs));
+    return sign * (us[iMaxZ] - us[iMinZ]);
+  };
+  assert.ok(slope(left, 1) > 0, "-X side: u grows with z");
+  assert.ok(slope(right, -1) > 0, "+X side: u grows with -z");
+  const pyramid = wrapMesh("pyramid");
+  assert.ok(pyramid.faces.every((f) => f.uvs.every((u) => u[0] >= -1e-6 && u[0] <= 16 + 1e-6 && u[1] >= -1e-6 && u[1] <= 16 + 1e-6)));
+});
+
+test("wrap: clipToAlpha still drops transparent faces on a sphere", () => {
+  const round = px(16, 16, (x, y) => (Math.hypot(x - 7.5, y - 7.5) < 8 ? 255 : 0));
+  installResolver({ composite: round, layers: [], rev: 99 });
+  const mod = createModifier("spriteShape") as SpriteShapeModifier;
+  mod.shape = "sphere";
+  const full = getEvaluatedMesh(spriteNode([mod], 16, 16), "export") as PolyMeshData;
+  mod.clipToAlpha = true;
+  const clipped = getEvaluatedMesh(spriteNode([mod], 16, 16), "export") as PolyMeshData;
+  assert.ok(clipped.faces.length > 0 && clipped.faces.length < full.faces.length);
+});
