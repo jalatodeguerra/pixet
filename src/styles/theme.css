@@ -100,3 +100,71 @@ button:disabled {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
 }
+
+/* ---- Sliders: flat, compact, square thumb (matches the compact UI) ---- */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+input[type="range"]:focus {
+  outline: none;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px;
+  background: var(--border-strong);
+  border: 0;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 8px;
+  height: 14px;
+  margin-top: -5.5px;
+  background: var(--accent);
+  border: 1px solid var(--bg-root);
+}
+
+input[type="range"]:hover::-webkit-slider-thumb {
+  background: var(--accent-hover);
+}
+
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+  outline: 1px solid var(--text-primary);
+}
+
+input[type="range"]::-moz-range-track {
+  height: 3px;
+  background: var(--border-strong);
+  border: 0;
+}
+
+input[type="range"]::-moz-range-progress {
+  height: 3px;
+  background: var(--accent);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 8px;
+  height: 14px;
+  border: 1px solid var(--bg-root);
+  border-radius: 0;
+  background: var(--accent);
+}
+
+input[type="range"]:hover::-moz-range-thumb {
+  background: var(--accent-hover);
+}
+
+input[type="range"]:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
