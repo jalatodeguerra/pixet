@@ -26,10 +26,12 @@ import {
   type DockSide,
   type FloatingPanelRect,
   type PanelId,
+  type PanelWorkspace,
   type PanelLayoutState,
   placePanelState,
   reorderDockedPanelState,
   resetWorkspaceLayoutState,
+  setSidebarTabState,
   type SavedLayout,
   serializePanelLayout,
   serializeSavedLayouts,
@@ -158,6 +160,7 @@ function layoutOf(s: {
   panelSides: PanelLayoutState["panelSides"];
   hiddenPanels: PanelLayoutState["hiddenPanels"];
   areas: PanelLayoutState["areas"];
+  sidebarTabs: PanelLayoutState["sidebarTabs"];
   properties: PanelLayoutState["properties"];
   outlinerRatio: number;
 }): PanelLayoutState {
@@ -167,6 +170,7 @@ function layoutOf(s: {
     panelSides: s.panelSides,
     hiddenPanels: s.hiddenPanels,
     areas: s.areas,
+    sidebarTabs: s.sidebarTabs,
     properties: s.properties,
     outlinerRatio: s.outlinerRatio,
   };
@@ -901,12 +905,15 @@ interface EditorState {
   timelineCollapsed: boolean;
   panelsCollapsed: boolean;
   showFloatingPreview: boolean;
+  /** Draw keeps its preview docked in the sidebar; the floating one is opt-in. */
+  showDrawFloatingPreview: boolean;
   statusMessage: string | null;
   detachedPanels: Partial<Record<PanelId, FloatingPanelRect>>;
   dockedPanelOrder: Record<WorkspaceMode, PanelId[]>;
   panelSides: Partial<Record<PanelId, DockSide>>;
   hiddenPanels: Partial<Record<PanelId, boolean>>;
   areas: AreasState;
+  sidebarTabs: PanelLayoutState["sidebarTabs"];
   properties: PropertiesPrefs;
   outlinerRatio: number;
   savedLayouts: SavedLayout[];
@@ -1224,6 +1231,7 @@ interface EditorState {
   setPanelHidden: (id: PanelId, hidden: boolean) => void;
   resetWorkspaceLayout: (mode: WorkspaceMode) => void;
   setPropertiesTabFor: (subMode: Model3DSubMode, tab: PropertiesTabId) => void;
+  setSidebarTab: (ws: PanelWorkspace, id: PanelId) => void;
   togglePropertiesSection: (sectionId: string) => void;
   /** Persists the 3D Studio Outliner / Properties split (clamped; no arg resets). */
   setOutlinerRatio: (ratio?: number) => void;
@@ -1641,12 +1649,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   timelineCollapsed: false,
   panelsCollapsed: false,
   showFloatingPreview: true,
+  showDrawFloatingPreview: false,
   statusMessage: null,
   detachedPanels: initialPanelLayout.detachedPanels,
   dockedPanelOrder: initialPanelLayout.dockedPanelOrder,
   panelSides: initialPanelLayout.panelSides,
   hiddenPanels: initialPanelLayout.hiddenPanels,
   areas: initialPanelLayout.areas,
+  sidebarTabs: initialPanelLayout.sidebarTabs,
   properties: initialPanelLayout.properties,
   outlinerRatio: initialPanelLayout.outlinerRatio,
   savedLayouts: loadSavedLayouts(),
@@ -2823,8 +2833,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   togglePanelsCollapsed: () =>
     set((s) => ({ panelsCollapsed: !s.panelsCollapsed })),
   toggleFloatingPreview: () =>
-    set((s) => ({ showFloatingPreview: !s.showFloatingPreview })),
-  setShowFloatingPreview: (showFloatingPreview) => set({ showFloatingPreview }),
+    set((s) =>
+      s.workspaceMode === "draw"
+        ? { showDrawFloatingPreview: !s.showDrawFloatingPreview }
+        : { showFloatingPreview: !s.showFloatingPreview }
+    ),
+  setShowFloatingPreview: (show) =>
+    set((s) =>
+      s.workspaceMode === "draw"
+        ? { showDrawFloatingPreview: show }
+        : { showFloatingPreview: show }
+    ),
   setStatusMessage: (statusMessage) => set({ statusMessage }),
   setCurrentFilePath: (currentFilePath) => set({ currentFilePath }),
   setDocumentName: (documentName) => set({ documentName }),
@@ -3020,6 +3039,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (next.hiddenPanels === s.hiddenPanels) return s;
       savePanelLayout(next);
       return { hiddenPanels: next.hiddenPanels };
+    }),
+  setSidebarTab: (ws, id) =>
+    set((s) => {
+      const next = setSidebarTabState(layoutOf(s), ws, id);
+      if (next.sidebarTabs === s.sidebarTabs) return s;
+      savePanelLayout(next);
+      return { sidebarTabs: next.sidebarTabs };
     }),
   setPropertiesTabFor: (subMode, tab) =>
     set((s) => {

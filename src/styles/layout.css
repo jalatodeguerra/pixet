@@ -228,11 +228,12 @@
 
 /* Tool Options Bar */
 .tool-options-bar {
+  height: var(--optionsbar-height);
   min-height: var(--optionsbar-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 12px;
+  padding: 0 10px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
@@ -243,7 +244,8 @@
 .options-group {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  white-space: nowrap;
   gap: 8px;
 }
 
@@ -368,36 +370,6 @@
   display: flex;
   flex-direction: column;
   background: var(--bg-root);
-}
-
-.document-tabs {
-  height: 28px;
-  display: flex;
-  align-items: flex-end;
-  padding: 0 8px;
-  gap: 4px;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
-
-.doc-tab {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 24px;
-  padding: 0 10px;
-  background: var(--bg-root);
-  border: 1px solid var(--border-subtle);
-  border-bottom: none;
-  color: var(--text-primary);
-  font-size: var(--fs-xs);
-}
-
-.doc-tab-dot {
-  width: 6px;
-  height: 6px;
-  background: var(--accent);
 }
 
 .viewport-stage {
@@ -764,7 +736,7 @@
 }
 
 .timeline-toolbar {
-  height: 32px;
+  height: 26px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -847,7 +819,7 @@
 }
 
 .timeline-label-col {
-  width: 156px;
+  width: var(--tl-label-w, 244px);
   flex-shrink: 0;
   padding: 5px 10px;
   display: flex;
@@ -927,37 +899,6 @@
 .add-frame-cell:hover {
   background: var(--bg-elevated);
   color: var(--text-primary);
-}
-
-/* Status Bar */
-.statusbar {
-  height: var(--statusbar-height);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 10px;
-  background: var(--bg-panel);
-  border-top: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  flex-shrink: 0;
-}
-
-.statusbar-group {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.status-sep {
-  width: 1px;
-  height: 12px;
-  background: var(--border-subtle);
-}
-
-.status-toast {
-  color: var(--accent);
-  font-weight: 500;
 }
 
 /* Selection Marching Ants */
@@ -1146,19 +1087,25 @@
   min-width: max-content;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-root);
-  height: 20px;
+  height: 16px;
+}
+
+.timeline-tag-bar-row .timeline-label-col {
+  padding-top: 0;
+  padding-bottom: 0;
 }
 
 .timeline-tag-track {
   position: relative;
-  height: 20px;
+  height: 16px;
   flex: 1;
 }
 
 .tag-span-bar {
   position: absolute;
-  top: 2px;
-  height: 15px;
+  top: 1px;
+  height: 14px;
+  line-height: 14px;
   display: flex;
   align-items: center;
   padding: 0 6px;

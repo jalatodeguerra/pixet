@@ -13,6 +13,8 @@ import {
   TilesSidebarAsync,
 } from "./lazyWorkspaces";
 import { TilesetBrowserPanel } from "./tiles/TilesetBrowserPanel";
+import { DrawSidebarTabs } from "./draw/DrawSidebarTabs";
+import { EmbeddedPreview } from "./areas/EmbeddedPreview";
 import { AreaHeader, AreaSwitcher } from "./areas/AreaChrome";
 import { AreaEditorBody } from "./areas/BottomAreas";
 import { getAreaEditorDef } from "../engine/ui/areaEditors";
@@ -63,7 +65,13 @@ export function RightSidebar() {
           left-docked and floating panels, which portal out of here, survive. */}
       <div style={{ display: showPanels ? "contents" : "none" }}>
       <div
-        className={`sidebar-section-stack ${hideDefaultSidebar ? "is-hidden" : ""}`}
+        className={
+          workspaceMode === "draw" && showPanels ? "draw-sidebar-split" : "draw-sidebar-contents"
+        }
+      >
+      {workspaceMode === "draw" && <DrawSidebarTabs />}
+      <div
+        className={`sidebar-section-stack ${hideDefaultSidebar ? "is-hidden" : ""} ${workspaceMode === "draw" ? "draw-sidebar-content" : ""}`}
       >
         {workspaceMode === "tiles" &&
           tilesMode === "tile" &&
@@ -76,6 +84,12 @@ export function RightSidebar() {
         <LayersPanel />
         {workspaceMode === "draw" && <GameDataPanel />}
       </div>
+      </div>
+      {workspaceMode === "draw" && (
+        <div className="draw-sidebar-preview" aria-label="Animation Preview">
+          <EmbeddedPreview />
+        </div>
+      )}
 
       {/* Focused Rig Inspector in Rig Mode (or hidden when pinned panels exist) */}
       {(showRigSidebar || hasPinnedIn("rig")) && (

@@ -19,6 +19,9 @@ import {
   PANEL_WORKSPACE_MAP,
   placePanelState,
   reorderDockedPanelState,
+  resolveSidebarTab,
+  setSidebarTabState,
+  sidebarTabPanels,
   resetWorkspaceLayoutState,
   serializePanelLayout,
   serializeSavedLayouts,
@@ -287,4 +290,52 @@ test("panelLayout: saved layouts upsert, delete, serialize and validate", () => 
 
   list = deleteSavedLayout(list, "PAINTING");
   assert.deepEqual(list.map((l) => l.name), ["animation work"]);
+});
+
+test("sidebar tabs: brush excluded, float/left-dock drop tabs, dock restores", () => {
+  let state = createDefaultPanelLayout();
+  assert.deepEqual(sidebarTabPanels(state, "draw"), [
+    "color-palette",
+    "reference",
+    "history",
+    "layers",
+    "game-data",
+  ]);
+  assert.deepEqual(sidebarTabPanels(state, "rig"), []);
+
+  state = detachPanelState(state, "color-palette");
+  assert.ok(!sidebarTabPanels(state, "draw").includes("color-palette"));
+  state = dockPanelState(state, "color-palette");
+  assert.ok(sidebarTabPanels(state, "draw").includes("color-palette"));
+
+  state = setPanelSideState(state, "history", "left");
+  assert.ok(!sidebarTabPanels(state, "draw").includes("history"));
+  state = togglePanelHiddenState(state, "layers");
+  assert.ok(!sidebarTabPanels(state, "draw").includes("layers"));
+});
+
+test("sidebar tab selection resolves, persists, resets per workspace", () => {
+  let state = createDefaultPanelLayout();
+  assert.equal(resolveSidebarTab(state, "draw"), "color-palette");
+  state = setSidebarTabState(state, "draw", "layers");
+  assert.equal(resolveSidebarTab(state, "draw"), "layers");
+  // wrong-workspace ids are ignored
+  assert.equal(setSidebarTabState(state, "draw", "rig-slots"), state);
+
+  const round = deserializePanelLayout(serializePanelLayout(state));
+  assert.equal(round.sidebarTabs.draw, "layers");
+
+  // selected tab floated -> falls back to first available
+  const floated = detachPanelState(state, "layers");
+  assert.equal(resolveSidebarTab(floated, "draw"), "color-palette");
+
+  // legacy / bogus data
+  const legacy = JSON.parse(serializePanelLayout(createDefaultPanelLayout()));
+  delete legacy.sidebarTabs;
+  assert.deepEqual(deserializePanelLayout(JSON.stringify(legacy)).sidebarTabs, {});
+  legacy.sidebarTabs = { draw: "rig-slots", bogus: "layers" };
+  assert.deepEqual(deserializePanelLayout(JSON.stringify(legacy)).sidebarTabs, {});
+
+  assert.equal(resetWorkspaceLayoutState(state, "draw").sidebarTabs.draw, undefined);
+  assert.equal(resetWorkspaceLayoutState(state, "rig").sidebarTabs.draw, "layers");
 });

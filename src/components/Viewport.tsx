@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Eye, Minus, Plus } from "lucide-react";
+import { ViewportViewStrip } from "./ViewportViewStrip";
+import { ViewportStatusOverlay } from "./ViewportStatusOverlay";
 import { FloatingPreview } from "./FloatingPreview";
 import { pixelEngine } from "../engine/document/PixelEngine";
 import {
@@ -43,8 +44,6 @@ import { TileOverlay } from "./tiles/TileOverlay";
 import { useTilePointer } from "./tiles/useTilePointer";
 
 export function Viewport() {
-  const documentName = useEditorStore((s) => s.documentName);
-  const isDocumentDirty = useEditorStore((s) => s.isDocumentDirty);
   const canvasWidth = useEditorStore((s) => s.canvasWidth);
   const canvasHeight = useEditorStore((s) => s.canvasHeight);
   const zoom = useEditorStore((s) => s.zoom);
@@ -54,7 +53,6 @@ export function Viewport() {
   const viewportSize = useEditorStore((s) => s.viewportSize);
   const setViewportSize = useEditorStore((s) => s.setViewportSize);
   const applyFitZoom = useEditorStore((s) => s.applyFitZoom);
-  const fitZoomToWindow = useEditorStore((s) => s.fitZoomToWindow);
   const showGrid = useEditorStore((s) => s.showGrid);
   const setCursorPos = useEditorStore((s) => s.setCursorPos);
   const activeTool = useEditorStore((s) => s.activeTool);
@@ -103,8 +101,6 @@ export function Viewport() {
     (s) => s.rigDirectionalLighting
   );
   const rigPerspective3d = useEditorStore((s) => s.rigPerspective3d);
-  const showFloatingPreview = useEditorStore((s) => s.showFloatingPreview);
-  const toggleFloatingPreview = useEditorStore((s) => s.toggleFloatingPreview);
   const showGameDataOverlay = useEditorStore((s) => s.showGameDataOverlay);
   const dataToolActive = useEditorStore((s) => s.dataToolActive);
   const gameDataVersion = useEditorStore((s) => s.gameDataVersion);
@@ -1009,23 +1005,6 @@ export function Viewport() {
 
   return (
     <section className="viewport-container" aria-label="Canvas Viewport">
-      <div className="document-tabs">
-        <div className="doc-tab">
-          <span className="doc-tab-dot" />
-          {isDocumentDirty && (
-            <span className="doc-tab-dirty" title="Unsaved changes" aria-label="Unsaved changes">
-              {"\u2022"}
-            </span>
-          )}
-          <span>{documentName}</span>
-          <span
-            style={{ color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}
-          >
-            {canvasWidth}×{canvasHeight}
-          </span>
-        </div>
-      </div>
-
       <div
         ref={stageRef}
         className={`viewport-stage ${workspaceMode === "rig" ? `rig-mode-${rigMode}` : workspaceMode === "tiles" ? `tiles-mode-${tilesMode}` : ""}`}
@@ -1243,57 +1222,11 @@ export function Viewport() {
           />
         )}
 
-        <div className="viewport-overlay-pill">
-          <button
-            type="button"
-            className="icon-action-btn"
-            style={{ width: 20, height: 20 }}
-            title="Zoom Out (-)"
-            onClick={() => setZoom(stepZoom(zoom, -1))}
-          >
-            <Minus size={12} />
-          </button>
-          <span className="mono-value">{zoom * 100}%</span>
-          <button
-            type="button"
-            className="icon-action-btn"
-            style={{ width: 20, height: 20 }}
-            title="Zoom In (+)"
-            onClick={() => setZoom(stepZoom(zoom, 1))}
-          >
-            <Plus size={12} />
-          </button>
-          <button
-            type="button"
-            className={`menu-btn zoom-fit-btn ${zoomIsFit ? "active" : ""}`}
-            style={{ padding: "1px 5px", fontSize: 10 }}
-            title="Fit to Window (Ctrl+0)"
-            onClick={fitZoomToWindow}
-          >
-            Fit
-          </button>
-          {(pan.x !== 0 || pan.y !== 0) && (
-            <button
-              type="button"
-              className="menu-btn"
-              style={{ padding: "1px 5px", fontSize: 10 }}
-              onClick={() => setPan({ x: 0, y: 0 })}
-            >
-              Center
-            </button>
-          )}
-          <div className="option-divider" style={{ height: 14, margin: "0 2px" }} />
-          <button
-            type="button"
-            className={`toggle-chip ${showFloatingPreview ? "active" : ""}`}
-            style={{ padding: "1px 5px", fontSize: 10 }}
-            title="Toggle Floating Preview"
-            onClick={toggleFloatingPreview}
-          >
-            <Eye size={11} />
-            <span>Preview</span>
-          </button>
-        </div>
+        <ViewportViewStrip />
+        <ViewportStatusOverlay
+          panned={pan.x !== 0 || pan.y !== 0}
+          onCenter={() => setPan({ x: 0, y: 0 })}
+        />
 
         <FloatingPreview />
       </div>

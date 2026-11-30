@@ -5,9 +5,13 @@ import {
   ChevronRight,
   ChevronUp,
   Copy,
+  Eye,
+  EyeOff,
   Grid,
   Layers,
   Link2,
+  Lock,
+  Unlock,
   Pause,
   Play,
   Plus,
@@ -58,6 +62,7 @@ import {
   recordNodeTransformKeyframes,
 } from "../engine/model3d/animEval";
 import { mutateModel3D } from "../engine/model3d/model3dActions";
+import { ALL_BLEND_MODES, type BlendMode } from "../engine/document/blendModes";
 import { useEditorStore } from "../store/editorStore";
 import { CurveEditorAsync } from "./lazyWorkspaces";
 import { useAreaChrome } from "./areas/AreaChrome";
@@ -188,6 +193,11 @@ export function Timeline() {
   const setTagDirection = useEditorStore((s) => s.setTagDirection);
   const deleteTag = useEditorStore((s) => s.deleteTag);
   const selectLayer = useEditorStore((s) => s.selectLayer);
+  const addLayer = useEditorStore((s) => s.addLayer);
+  const toggleLayerVisible = useEditorStore((s) => s.toggleLayerVisible);
+  const toggleLayerLocked = useEditorStore((s) => s.toggleLayerLocked);
+  const setLayerOpacity = useEditorStore((s) => s.setLayerOpacity);
+  const setLayerBlendMode = useEditorStore((s) => s.setLayerBlendMode);
   const toggleTimelineCollapsed = useEditorStore(
     (s) => s.toggleTimelineCollapsed
   );
@@ -300,7 +310,7 @@ export function Timeline() {
       className="timeline-dock tl-dock"
       style={
         timelineCollapsed
-          ? { height: 30 }
+          ? { height: 27 }
           : areaChrome?.fill
             ? { height: "100%" }
             : timelineHeightManual
@@ -315,7 +325,7 @@ export function Timeline() {
           <button
             type="button"
             className="panel-collapse-btn"
-            style={{ marginRight: 4 }}
+            style={{ marginRight: 2 }}
             title={timelineCollapsed ? "Expand Timeline" : "Collapse Timeline"}
             onClick={toggleTimelineCollapsed}
           >
@@ -330,7 +340,7 @@ export function Timeline() {
           <button
             type="button"
             className="icon-action-btn"
-            style={{ width: 24, height: 24 }}
+            style={{ width: 22, height: 22 }}
             title="Previous Frame"
             onClick={prevFrame}
           >
@@ -340,7 +350,7 @@ export function Timeline() {
           <button
             type="button"
             className={`icon-action-btn ${isPlaying ? "active" : ""}`}
-            style={{ width: 24, height: 24 }}
+            style={{ width: 22, height: 22 }}
             title="Play / Pause (Enter)"
             onClick={togglePlaying}
           >
@@ -350,7 +360,7 @@ export function Timeline() {
           <button
             type="button"
             className="icon-action-btn"
-            style={{ width: 24, height: 24 }}
+            style={{ width: 22, height: 22 }}
             title="Next Frame"
             onClick={nextFrame}
           >
@@ -360,7 +370,7 @@ export function Timeline() {
           <button
             type="button"
             className={`icon-action-btn ${loopPlayback ? "active" : ""}`}
-            style={{ width: 24, height: 24 }}
+            style={{ width: 22, height: 22 }}
             title="Loop Playback"
             onClick={toggleLoopPlayback}
           >
@@ -403,7 +413,7 @@ export function Timeline() {
           <button
             type="button"
             className="icon-action-btn"
-            style={{ width: 24, height: 24 }}
+            style={{ width: 22, height: 22 }}
             title="Duplicate Current Frame"
             onClick={duplicateCurrentFrameAction}
           >
@@ -413,7 +423,7 @@ export function Timeline() {
           <button
             type="button"
             className="icon-action-btn"
-            style={{ width: 24, height: 24 }}
+            style={{ width: 22, height: 22 }}
             title="Reverse Frames (Active Tag or All)"
             disabled={frames.length <= 1}
             onClick={() => reverseFramesAction()}
@@ -526,7 +536,7 @@ export function Timeline() {
           <button
             type="button"
             className="icon-action-btn"
-            style={{ width: 24, height: 24 }}
+            style={{ width: 22, height: 22 }}
             title="Delete Current Frame"
             disabled={frames.length <= 1}
             onClick={deleteCurrentFrameAction}
@@ -537,7 +547,7 @@ export function Timeline() {
           <button
             type="button"
             className={`icon-action-btn ${isActiveCelLinked ? "active" : ""}`}
-            style={{ width: 24, height: 24 }}
+            style={{ width: 22, height: 22 }}
             title={
               isActiveCelLinked
                 ? "Unlink Cel from Previous Frame"
@@ -551,13 +561,14 @@ export function Timeline() {
 
           <button
             type="button"
-            className={`toggle-chip ${timelineShowThumbs ? "active" : ""}`}
-            style={{ padding: "2px 6px" }}
+            className={`icon-action-btn ${timelineShowThumbs ? "active" : ""}`}
+            style={{ width: 22, height: 22 }}
             title="Toggle Cel Thumbnails"
+            aria-label="Toggle Cel Thumbnails"
+            aria-pressed={timelineShowThumbs}
             onClick={toggleTimelineShowThumbs}
           >
-            <Grid size={11} />
-            <span>Thumbs</span>
+            <Grid size={12} />
           </button>
 
           <div className="option-divider" />
@@ -565,12 +576,14 @@ export function Timeline() {
           <div style={{ position: "relative", display: "inline-flex", alignItems: "center", gap: 4 }}>
             <button
               type="button"
-              className={`toggle-chip ${onionSkin ? "active" : ""}`}
+              className={`icon-action-btn ${onionSkin ? "active" : ""}`}
+              style={{ width: 22, height: 22 }}
               onClick={toggleOnionSkin}
               title="Toggle GPU Onion Skinning"
+              aria-label="Toggle Onion Skinning"
+              aria-pressed={onionSkin}
             >
               <Layers size={12} />
-              <span>Onion</span>
             </button>
 
             {onionSkin && (
@@ -764,8 +777,9 @@ export function Timeline() {
 
           <button
             type="button"
-            className={`toggle-chip ${showTagForm ? "active" : ""}`}
-            style={{ padding: "2px 7px" }}
+            className={`icon-action-btn ${showTagForm ? "active" : ""}`}
+            style={{ width: 22, height: 22 }}
+            aria-label="New Animation Tag"
             title="New Animation Tag"
             onClick={() => {
               setTagFrom(currentFrame + 1);
@@ -773,8 +787,7 @@ export function Timeline() {
               setShowTagForm((v) => !v);
             }}
           >
-            <Tag size={11} />
-            <span>+ Tag</span>
+            <Tag size={12} />
           </button>
 
           {showTagForm && (
@@ -840,7 +853,7 @@ export function Timeline() {
           <button
             type="button"
             className="icon-action-btn"
-            style={{ width: 24, height: 24 }}
+            style={{ width: 22, height: 22 }}
             title={timelineCollapsed ? "Expand Timeline" : "Collapse Timeline"}
             onClick={toggleTimelineCollapsed}
           >
@@ -972,7 +985,19 @@ export function Timeline() {
 
           <div className="timeline-header-row">
             <div className="timeline-label-col" style={{ fontWeight: 600 }}>
-              <span>Layer \ Frame</span>
+              <span className="tl-layers-head">
+                <span>Layers</span>
+                <button
+                  type="button"
+                  className="icon-action-btn"
+                  style={{ width: 18, height: 18 }}
+                  title="Add Layer"
+                  aria-label="Add Layer"
+                  onClick={addLayer}
+                >
+                  <Plus size={12} />
+                </button>
+              </span>
               <span
                 className="mono-value"
                 style={{ fontSize: 10, color: "var(--text-muted)" }}
@@ -1559,15 +1584,79 @@ export function Timeline() {
                 key={layer.id}
                 className={`timeline-layer-row ${isLayerActive ? "active" : ""}`}
               >
-                <button
-                  type="button"
-                  className="timeline-label-col"
+                <div
+                  className="timeline-label-col timeline-layer-label"
                   onClick={() => selectLayer(layer.id)}
                 >
-                  <span className="layer-name" style={{ textAlign: "left" }}>
+                  <button
+                    type="button"
+                    className={`tl-layer-toggle ${layer.visible ? "" : "is-off"}`}
+                    title={layer.visible ? "Hide Layer" : "Show Layer"}
+                    aria-label={layer.visible ? "Hide Layer" : "Show Layer"}
+                    aria-pressed={layer.visible}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleLayerVisible(layer.id);
+                    }}
+                  >
+                    {layer.visible ? <Eye size={12} /> : <EyeOff size={12} />}
+                  </button>
+                  <button
+                    type="button"
+                    className={`tl-layer-toggle ${layer.locked ? "is-locked" : "is-off"}`}
+                    title={layer.locked ? "Unlock Layer" : "Lock Layer"}
+                    aria-label={layer.locked ? "Unlock Layer" : "Lock Layer"}
+                    aria-pressed={layer.locked}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleLayerLocked(layer.id);
+                    }}
+                  >
+                    {layer.locked ? <Lock size={11} /> : <Unlock size={11} />}
+                  </button>
+                  <span className="layer-name tl-layer-name" title={layer.name}>
                     {layer.name}
                   </span>
-                </button>
+                  {isLayerActive && (
+                    <>
+                      <select
+                        className="tl-blend-select"
+                        aria-label="Layer Blend Mode"
+                        title="Blend mode"
+                        value={layer.blendMode}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          setLayerBlendMode(layer.id, e.target.value as BlendMode)
+                        }
+                      >
+                        {ALL_BLEND_MODES.map((mode) => (
+                          <option key={mode} value={mode}>
+                            {mode}
+                          </option>
+                        ))}
+                      </select>
+                      <label className="tl-opacity" title="Opacity (%)">
+                        <input
+                          type="number"
+                          aria-label="Layer Opacity"
+                          min={0}
+                          max={100}
+                          value={layer.opacity}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v))
+                              setLayerOpacity(
+                                layer.id,
+                                Math.max(0, Math.min(100, Math.round(v)))
+                              );
+                          }}
+                        />
+                        <span>%</span>
+                      </label>
+                    </>
+                  )}
+                </div>
 
                 {frames.map((frame) => {
                   const hasCel = Boolean(layer.cels[frame.index]);

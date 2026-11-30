@@ -29,10 +29,9 @@
   --fs-md: 13px;
   --fs-badge: 10px;
 
-  --topbar-height: 36px;
-  --optionsbar-height: 32px;
+  --topbar-height: 30px;
+  --optionsbar-height: 28px;
   --toolrail-width: 44px;
-  --statusbar-height: 24px;
   --radius-sm: 0px;
   --radius-md: 0px;
 }
