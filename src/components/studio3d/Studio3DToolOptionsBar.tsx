@@ -17,6 +17,7 @@ import {
 import {
   Model3DToolOptionsBar,
   Studio3DModeSwitcher,
+  Studio3DUndoRedo,
 } from "./Model3DToolOptionsBar";
 
 const PASS_OPTIONS: readonly { id: Render3DPass; label: string }[] = [
@@ -47,6 +48,8 @@ export function Studio3DToolOptionsBar() {
 
   return (
     <div className="tool-options-bar">
+      <Studio3DUndoRedo />
+      <div className="option-divider" />
       <Studio3DModeSwitcher />
 
       {studio3d.mode === "extruded" && (

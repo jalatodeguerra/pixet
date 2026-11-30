@@ -106,7 +106,7 @@ function RigToolRail() {
   );
 }
 
-function DrawingToolRail() {
+export function DrawingToolRail() {
   const activeTool = useEditorStore((s) => s.activeTool);
   const setActiveTool = useEditorStore((s) => s.setActiveTool);
 

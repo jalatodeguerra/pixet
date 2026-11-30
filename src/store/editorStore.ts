@@ -904,6 +904,8 @@ interface EditorState {
   timelineHeightManual: boolean;
   timelineCollapsed: boolean;
   panelsCollapsed: boolean;
+  /** Session-only focus mode: only the top bar and the canvas stay visible. */
+  focusMode: boolean;
   showFloatingPreview: boolean;
   /** Draw keeps its preview docked in the sidebar; the floating one is opt-in. */
   showDrawFloatingPreview: boolean;
@@ -1138,6 +1140,8 @@ interface EditorState {
   setTimelineHeight: (height: number) => void;
   toggleTimelineCollapsed: () => void;
   togglePanelsCollapsed: () => void;
+  toggleFocusMode: () => void;
+  setFocusMode: (on: boolean) => void;
   toggleFloatingPreview: () => void;
   setShowFloatingPreview: (show: boolean) => void;
   setStatusMessage: (msg: string | null) => void;
@@ -1648,6 +1652,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   timelineHeightManual: false,
   timelineCollapsed: false,
   panelsCollapsed: false,
+  focusMode: false,
   showFloatingPreview: true,
   showDrawFloatingPreview: false,
   statusMessage: null,
@@ -2832,6 +2837,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({ timelineCollapsed: !s.timelineCollapsed })),
   togglePanelsCollapsed: () =>
     set((s) => ({ panelsCollapsed: !s.panelsCollapsed })),
+  toggleFocusMode: () => set((s) => ({ focusMode: !s.focusMode })),
+  setFocusMode: (on) => set({ focusMode: on }),
   toggleFloatingPreview: () =>
     set((s) =>
       s.workspaceMode === "draw"

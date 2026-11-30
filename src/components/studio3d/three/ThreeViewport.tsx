@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
-import { Maximize2, Magnet } from "lucide-react";
+import { ViewportHeader } from "../ViewportHeader";
 import { collectUniqueEdges, edgeKey, type ScreenRect } from "../../../engine/model3d/boxSelect";
 import {
   EDGE_PICK_RADIUS_PX,
@@ -630,7 +630,6 @@ function snapTileCursorFromRay(
 
 export function ThreeViewport() {
   const studio3d = useEditorStore((s) => s.studio3d);
-  const patchStudio3D = useEditorStore((s) => s.patchStudio3D);
   const bumpModel3DVersion = useEditorStore((s) => s.bumpModel3DVersion);
   const model3dVersion = useEditorStore((s) => s.model3dVersion);
   const layers = useEditorStore((s) => s.layers);
@@ -2347,6 +2346,10 @@ export function ThreeViewport() {
   };
 
   void viewportRevision;
+  const headerCamQuat = (): [number, number, number, number] => {
+    const q = activeCameraRef.current?.quaternion;
+    return q ? [q.x, q.y, q.z, q.w] : [0, 0, 0, 1];
+  };
   // Safety net: any React render of this component (store, props, state) may
   // have changed the scene, so schedule one draw. Coalesced to one per frame.
   useEffect(() => {
@@ -2368,43 +2371,15 @@ export function ThreeViewport() {
         </div>
       )}
 
-      {/* Compact Top-Left HUD */}
-      <div className="m3d-hud-overlay-tl">
-        <span className="m3d-badge m3d-badge-mono">
-          {sceneStats.nodeCount} Node{sceneStats.nodeCount === 1 ? "" : "s"}
-        </span>
-        <span className="m3d-badge m3d-badge-mono">
-          {sceneStats.triangleCount} Tri{sceneStats.triangleCount === 1 ? "" : "s"}
-        </span>
-        {studio3d.subMode === "model" ? (
-          <>
-            <span className="m3d-badge" data-testid="m3d-mode-badge">
-              {pixelEngine.model3d.selectionGranularity === "object"
-                ? "Object Mode"
-                : `Edit Mode · ${
-                    pixelEngine.model3d.selectionGranularity.charAt(0).toUpperCase() +
-                    pixelEngine.model3d.selectionGranularity.slice(1)
-                  }`}
-            </span>
-            <span className="m3d-badge m3d-badge-mono" data-testid="m3d-selection-count">
-              {describeSelectionCount()}
-            </span>
-          </>
-        ) : (
-          <span className="m3d-badge">
-            {studio3d.subMode.toUpperCase()}
-            {pixelEngine.model3d.selectionGranularity !== "object"
-              ? ` / ${pixelEngine.model3d.selectionGranularity.toUpperCase()}`
-              : ""}
-          </span>
-        )}
-        {vKeyHeld && (
-          <span className="m3d-badge m3d-badge-accent">
-            <Magnet size={11} />
-            <span>V: Vertex Snap</span>
-          </span>
-        )}
-      </div>
+      <ViewportHeader
+        nodeCount={sceneStats.nodeCount}
+        triangleCount={sceneStats.triangleCount}
+        isOrthoMode={isOrthoMode}
+        vKeyHeld={vKeyHeld}
+        camQuat={headerCamQuat()}
+        selectionLabel={describeSelectionCount()}
+        onFrame={frameSelectionOrScene}
+      />
 
       {modalHud && (
         <div className="m3d-modal-hint" role="status" data-testid="m3d-modal-hint">
@@ -2423,36 +2398,6 @@ export function ThreeViewport() {
           }}
         />
       )}
-
-      {/* Compact Bottom-Left HUD */}
-      <div
-        className="m3d-hud-overlay-bl"
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <button
-          type="button"
-          className="m3d-hud-btn"
-          onClick={frameSelectionOrScene}
-          title="Frame Selected Node or Scene (F)"
-        >
-          <Maximize2 size={11} />
-          <span>Frame (F)</span>
-        </button>
-        <button
-          type="button"
-          className={`m3d-hud-btn ${isOrthoMode ? "active" : ""}`}
-          onClick={() =>
-            patchStudio3D(
-              isOrthoMode
-                ? { gridMode: "perspective", perspective: 0.35 }
-                : { gridMode: "isometric", perspective: 0 }
-            )
-          }
-          title="Toggle Perspective / Orthographic Camera"
-        >
-          <span>{isOrthoMode ? "Ortho" : "Persp"}</span>
-        </button>
-      </div>
     </div>
   );
 }

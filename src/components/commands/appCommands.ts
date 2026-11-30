@@ -11,6 +11,7 @@ import {
   getStudio3DFlatMode,
   studio3DFlatModePatch,
 } from "../../engine/model3d/studio3dModes";
+import { FOCUS_MODE_FALLBACK_CHORD } from "../../engine/config/focusMode";
 import { PIXET_DEFAULT_KEYBINDINGS } from "../../engine/config/keybindings";
 import { pixelEngine } from "../../engine/document/PixelEngine";
 import { captureCustomBrushFromSelectionAction } from "../../engine/document/selectionActions";
@@ -124,6 +125,16 @@ function workspaceCommands(): CommandDef[] {
         const st = useEditorStore.getState();
         st.setCommandPaletteOpen(!st.commandPaletteOpen);
       },
+    },
+    {
+      id: "view.focusMode",
+      title: "View: Toggle Focus Mode",
+      category: "View",
+      scope: "global",
+      chord: PIXET_DEFAULT_KEYBINDINGS["view.focusMode"],
+      aliases: [FOCUS_MODE_FALLBACK_CHORD],
+      keywords: ["focus", "zen", "hide panels", "canvas only", "fullscreen"],
+      run: () => useEditorStore.getState().toggleFocusMode(),
     },
     {
       id: "edit.captureBrush",
