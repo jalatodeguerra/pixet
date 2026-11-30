@@ -233,7 +233,7 @@
 .m3d-outliner-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   max-height: 220px;
   overflow-y: auto;
   background: var(--bg-root);
@@ -244,8 +244,10 @@
 .m3d-outliner-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
+  gap: 5px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0 6px;
   background: var(--bg-surface);
   border: 1px solid transparent;
   color: var(--text-primary);
@@ -855,4 +857,227 @@
 
 .m3d-prop-section .m3d-section-header {
   gap: 6px;
+}
+
+/* Viewport header overlay (Blender-style): mode line, shading, views, axis gizmo */
+.m3d-vh-left {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(50% - 16px);
+  padding: 0 2px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  height: 24px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.m3d-vh-stats,
+.m3d-vh-static {
+  color: var(--text-secondary);
+  padding: 0 4px;
+}
+
+.m3d-vh-static {
+  color: var(--text-primary);
+}
+
+.m3d-vh-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  color: var(--text-primary);
+  background: var(--accent-soft);
+}
+
+.m3d-vh-right {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.m3d-vh-right > * {
+  pointer-events: auto;
+}
+
+.m3d-vh-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 2px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+}
+
+.m3d-vh-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--border-strong);
+}
+
+.m3d-vh-menu {
+  position: relative;
+}
+
+.m3d-vh-btn,
+.m3d-vh-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.m3d-vh-icon {
+  width: 22px;
+  justify-content: center;
+  padding: 0;
+}
+
+.m3d-vh-btn:hover,
+.m3d-vh-icon:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.m3d-vh-btn.active,
+.m3d-vh-icon.active {
+  color: var(--text-primary);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.m3d-vh-popup {
+  position: absolute;
+  top: calc(100% + 3px);
+  z-index: 8;
+  min-width: 150px;
+  padding: 2px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+}
+
+.m3d-vh-popup.align-left {
+  left: 0;
+}
+
+.m3d-vh-popup.align-right {
+  right: 0;
+}
+
+.m3d-vh-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 22px;
+  padding: 0 6px;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.m3d-vh-item:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.m3d-vh-item.checked {
+  color: var(--text-primary);
+}
+
+.m3d-vh-check {
+  display: inline-flex;
+  width: 12px;
+  color: var(--accent);
+}
+
+.m3d-vh-item-label {
+  flex: 1;
+}
+
+.m3d-vh-item-hint {
+  color: var(--text-muted, var(--text-secondary));
+  font-family: var(--font-mono);
+}
+
+.m3d-vh-menu-sep {
+  height: 1px;
+  margin: 2px 0;
+  background: var(--border-subtle);
+}
+
+.m3d-axis-gizmo {
+  width: 60px;
+  height: 60px;
+  margin-right: 4px;
+}
+
+.m3d-axis-bg {
+  fill: var(--bg-panel);
+  fill-opacity: 0.6;
+  stroke: var(--border-subtle);
+}
+
+.m3d-axis-end {
+  cursor: pointer;
+}
+
+.m3d-axis-end:hover circle {
+  stroke: var(--text-primary);
+}
+
+.m3d-axis-letter {
+  fill: #101010;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.m3d-mod-more {
+  position: relative;
+  display: inline-flex;
+}
+
+.m3d-mod-more-popup {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  z-index: 20;
+  min-width: 110px;
+  padding: 2px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+}
+
+.m3d-mod-more-popup .m3d-vh-item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }

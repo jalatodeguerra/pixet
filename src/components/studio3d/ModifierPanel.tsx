@@ -1,12 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  ArrowDown,
-  ArrowUp,
   Camera,
   ChevronDown,
   ChevronRight,
-  Copy,
   Monitor,
+  MoreHorizontal,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -466,57 +464,100 @@ function ModifierCard({
         <button
           type="button"
           className="m3d-mod-icon-btn"
-          title="Move up"
-          aria-label="Move modifier up"
-          disabled={index === 0}
-          onClick={() => editModifiers(nodeId, `Move ${label} Up`, (l) => moveModifier(l, mod.id, -1))}
-        >
-          <ArrowUp size={12} />
-        </button>
-        <button
-          type="button"
-          className="m3d-mod-icon-btn"
-          title="Move down"
-          aria-label="Move modifier down"
-          disabled={index === count - 1}
-          onClick={() => editModifiers(nodeId, `Move ${label} Down`, (l) => moveModifier(l, mod.id, 1))}
-        >
-          <ArrowDown size={12} />
-        </button>
-        <button
-          type="button"
-          className="m3d-mod-icon-btn"
-          title="Duplicate"
-          aria-label="Duplicate modifier"
-          disabled={count >= MODIFIER_LIMITS.maxModifiersPerNode}
-          onClick={() => editModifiers(nodeId, `Duplicate ${label}`, (l) => duplicateModifier(l, mod.id))}
-        >
-          <Copy size={12} />
-        </button>
-        <button
-          type="button"
-          className="m3d-mod-icon-btn"
           title="Delete"
           aria-label="Delete modifier"
           onClick={() => editModifiers(nodeId, `Delete ${label}`, (l) => removeModifier(l, mod.id))}
         >
           <Trash2 size={12} />
         </button>
+        <ModMoreMenu
+          label="Modifier actions"
+          items={[
+            {
+              label: "Move Up",
+              disabled: index === 0,
+              onSelect: () => editModifiers(nodeId, `Move ${label} Up`, (l) => moveModifier(l, mod.id, -1)),
+            },
+            {
+              label: "Move Down",
+              disabled: index === count - 1,
+              onSelect: () => editModifiers(nodeId, `Move ${label} Down`, (l) => moveModifier(l, mod.id, 1)),
+            },
+            {
+              label: "Duplicate",
+              disabled: count >= MODIFIER_LIMITS.maxModifiersPerNode,
+              onSelect: () => editModifiers(nodeId, `Duplicate ${label}`, (l) => duplicateModifier(l, mod.id)),
+            },
+            {
+              label: "Apply",
+              title: "Bake this modifier (and the ones above it) into the mesh",
+              onSelect: () => bake(nodeId, `Apply ${label}`, mod.id),
+            },
+          ]}
+        />
       </div>
       {!collapsed && (
         <div className="m3d-mod-body">
           <ModifierParams nodeId={nodeId} mod={mod} />
-          <button
-            type="button"
-            className="m3d-btn-compact"
-            title="Bake this modifier (and the ones above it) into the mesh"
-            onClick={() => bake(nodeId, `Apply ${label}`, mod.id)}
-          >
-            Apply
-          </button>
         </div>
       )}
     </div>
+  );
+}
+
+interface ModMoreItem {
+  label: string;
+  title?: string;
+  disabled?: boolean;
+  onSelect: () => void;
+}
+
+/** Small "⋯" popup menu used for per-modifier Apply and the Add row's Apply All. */
+function ModMoreMenu({ label, items }: { label: string; items: ModMoreItem[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", onDown);
+    return () => window.removeEventListener("pointerdown", onDown);
+  }, [open]);
+  return (
+    <span className="m3d-mod-more" ref={ref}>
+      <button
+        type="button"
+        className={`m3d-mod-icon-btn${open ? " on" : ""}`}
+        title={label}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <MoreHorizontal size={12} />
+      </button>
+      {open && (
+        <div className="m3d-mod-more-popup" role="menu">
+          {items.map((it) => (
+            <button
+              key={it.label}
+              type="button"
+              role="menuitem"
+              className="m3d-vh-item"
+              title={it.title}
+              disabled={it.disabled}
+              onClick={() => {
+                setOpen(false);
+                it.onSelect();
+              }}
+            >
+              <span className="m3d-vh-item-label">{it.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
   );
 }
 
@@ -590,6 +631,17 @@ export function ModifierPanel({ node }: { node: ModelNode | null | undefined }) 
             ))}
           </optgroup>
         </select>
+        <ModMoreMenu
+          label="More modifier actions"
+          items={[
+            {
+              label: "Apply All",
+              title: "Bake every modifier into the mesh",
+              disabled: mods.length === 0,
+              onSelect: () => bake(node.id, "Apply All Modifiers", null),
+            },
+          ]}
+        />
       </div>
 
       {mods.length === 0 && (
@@ -615,17 +667,6 @@ export function ModifierPanel({ node }: { node: ModelNode | null | undefined }) 
           onToggleCollapsed={() => toggleCollapsed(m.id)}
         />
       ))}
-
-      {mods.length > 0 && (
-        <button
-          type="button"
-          className="m3d-btn"
-          style={{ justifyContent: "center" }}
-          onClick={() => bake(node.id, "Apply All Modifiers", null)}
-        >
-          Apply All
-        </button>
-      )}
     </PropSection>
   );
 }

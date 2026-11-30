@@ -3,10 +3,11 @@ import {
   Bone,
   Box,
   Check,
+  ChevronDown,
   Download,
+  Maximize,
+  Minimize,
   LayoutGrid,
-  PanelRightClose,
-  PanelRightOpen,
   Pencil,
   Trash2,
   Workflow,
@@ -118,7 +119,8 @@ export function TopBar() {
   const setRigMode = useEditorStore((s) => s.setRigMode);
   const tilesMode = useEditorStore((s) => s.tilesMode);
   const setTilesMode = useEditorStore((s) => s.setTilesMode);
-  const panelsCollapsed = useEditorStore((s) => s.panelsCollapsed);
+  const focusMode = useEditorStore((s) => s.focusMode);
+  const setFocusMode = useEditorStore((s) => s.setFocusMode);
   const togglePanelsCollapsed = useEditorStore((s) => s.togglePanelsCollapsed);
   const toggleTimelineCollapsed = useEditorStore((s) => s.toggleTimelineCollapsed);
   const swapColors = useEditorStore((s) => s.swapColors);
@@ -149,12 +151,17 @@ export function TopBar() {
   const toggleFloatingPreview = useEditorStore((s) => s.toggleFloatingPreview);
 
   const [openMenu, setOpenMenu] = useState<MenuKey | null>(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
   const menuStripRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
       if (menuStripRef.current && !menuStripRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
+      }
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
       }
     };
     window.addEventListener("mousedown", onPointerDown);
@@ -289,6 +296,7 @@ export function TopBar() {
     ],
     View: [
       menuCommand("Command Palette...", "view.commandPalette", "Ctrl+K"),
+      menuCommand("Toggle Focus Mode", "view.focusMode", "Tab"),
       menuCommand("Flip View Horizontal", "view.flipH", "H"),
       menuCommand("Flip View Vertical", "view.flipV", "Shift+H"),
       menuCommand("Grayscale Value Check", "view.grayscale"),
@@ -297,7 +305,7 @@ export function TopBar() {
       menuCommand("Toggle Rulers", "view.rulers"),
       menuCommand("Toggle Custom Grid", "view.customGrid"),
       menuCommand("Clear Guides", "view.clearGuides"),
-      { label: "Toggle Side Panels", shortcut: "Tab", action: () => { togglePanelsCollapsed(); setOpenMenu(null); } },
+      { label: "Toggle Side Panels", action: () => { togglePanelsCollapsed(); setOpenMenu(null); } },
       { label: "Toggle Timeline", action: () => { toggleTimelineCollapsed(); setOpenMenu(null); } },
       {
         label: "Floating Preview",
@@ -529,23 +537,94 @@ export function TopBar() {
           )}
         </div>
 
-        <button
-          type="button"
-          className={`icon-action-btn ${panelsCollapsed ? "active" : ""}`}
-          title="Toggle Panels (Tab; in 3D Model mode Tab switches Object/Edit Mode)"
-          onClick={togglePanelsCollapsed}
-        >
-          {panelsCollapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
-        </button>
+        {!focusMode && (
+          <button
+            type="button"
+            className="icon-action-btn"
+            title="Focus mode: hide panels, keep only the canvas (Tab, or Ctrl+. in 3D Model mode)"
+            aria-label="Enter focus mode"
+            data-testid="enter-focus"
+            onClick={() => setFocusMode(true)}
+          >
+            <Maximize size={15} />
+          </button>
+        )}
 
-        <button
-          type="button"
-          className="export-cta"
-          onClick={() => setExportModalOpen(true)}
-        >
-          <Download size={13} />
-          <span>Export</span>
-        </button>
+        {focusMode && (
+          <button
+            type="button"
+            className="icon-action-btn focus-exit-btn active"
+            title="Exit focus mode (Tab, or Ctrl+. in 3D Model mode)"
+            aria-label="Exit focus mode"
+            data-testid="exit-focus"
+            onClick={() => setFocusMode(false)}
+          >
+            <Minimize size={15} />
+            <span>Exit focus</span>
+          </button>
+        )}
+
+        {workspaceMode === "studio3d" ? (
+          <div className="export-split" ref={exportMenuRef}>
+            <button
+              type="button"
+              className="export-cta"
+              onClick={() => setExportModalOpen(true)}
+              title="Export sprite..."
+            >
+              <Download size={13} />
+              <span>Export</span>
+            </button>
+            <button
+              type="button"
+              className="export-cta export-split-caret"
+              aria-haspopup="menu"
+              aria-expanded={exportMenuOpen}
+              aria-label="More export options"
+              onClick={() => setExportMenuOpen((v) => !v)}
+            >
+              <ChevronDown size={12} />
+            </button>
+            {exportMenuOpen && (
+              <div className="menu-dropdown export-split-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-dropdown-item"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    setExportModalOpen(true);
+                  }}
+                >
+                  <span>Export sprite...</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-dropdown-item"
+                  title="Export the low-poly 3D scene to .GLB"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    void import("./studio3d/three/modelExporter").then((m) =>
+                      m.downloadExportedModelAction("glb")
+                    );
+                  }}
+                >
+                  <span>Export .GLB</span>
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="export-cta"
+            onClick={() => setExportModalOpen(true)}
+          >
+            <Download size={13} />
+            <span>Export</span>
+          </button>
+        )}
       </div>
     </header>
   );

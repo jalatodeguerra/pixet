@@ -1,43 +1,15 @@
-import { Download, LayoutGrid } from "lucide-react";
-import { type ShadingMode } from "../../engine/model3d/types";
+import { Redo2, Undo2 } from "lucide-react";
+import { performRedo, performUndo } from "../../engine/document/historyActions";
 import {
   STUDIO3D_FLAT_MODES,
   getStudio3DFlatMode,
   studio3DFlatModePatch,
 } from "../../engine/model3d/studio3dModes";
-import {
-  ROTATE3D_CAMERA_PRESETS,
-  type Rotate3DCameraPreset,
-} from "../../engine/tools/rotate3d";
 import { pixelEngine } from "../../engine/document/PixelEngine";
 import { mutateModel3D } from "../../engine/model3d/model3dActions";
 import { useEditorStore } from "../../store/editorStore";
-import {
-  applyStudio3DCameraPreset,
-  STUDIO3D_SIDE_PRESET,
-} from "./studio3dActions";
-import { downloadExportedModelAction } from "./three/modelExporter";
 
 const SNAP_OPTIONS = [0.25, 0.5, 1, 4, 16] as const;
-
-const SHADING_OPTIONS: readonly { id: ShadingMode; label: string }[] = [
-  { id: "solid", label: "Solid" },
-  { id: "unlit", label: "Unlit" },
-  { id: "flat", label: "Flat" },
-  { id: "ps1", label: "PS1" },
-  { id: "pbr", label: "PBR" },
-];
-
-const MODEL_CAMERA_PRESETS: readonly {
-  preset: Rotate3DCameraPreset;
-  label: string;
-}[] = [
-  { preset: ROTATE3D_CAMERA_PRESETS.front, label: "Front" },
-  { preset: STUDIO3D_SIDE_PRESET, label: "Side" },
-  { preset: ROTATE3D_CAMERA_PRESETS.threeQuarterR, label: "3/4" },
-  { preset: ROTATE3D_CAMERA_PRESETS.iso2to1, label: "Iso 2:1" },
-  { preset: ROTATE3D_CAMERA_PRESETS.topDown, label: "Top" },
-];
 
 /** The single flat 3D Studio mode switcher (sprite views and low-poly modes). */
 export function Studio3DModeSwitcher() {
@@ -80,6 +52,37 @@ export function Studio3DModeSwitcher() {
   );
 }
 
+/** Undo / Redo icon pair shared by the 3D Studio options rows. */
+export function Studio3DUndoRedo() {
+  const canUndo = useEditorStore((s) => s.canUndo);
+  const canRedo = useEditorStore((s) => s.canRedo);
+  return (
+    <div className="options-group">
+      <button
+        type="button"
+        className="icon-action-btn"
+        style={{ width: 24, height: 24 }}
+        title="Undo (Ctrl+Z)"
+        disabled={!canUndo}
+        onClick={performUndo}
+      >
+        <Undo2 size={13} />
+      </button>
+      <button
+        type="button"
+        className="icon-action-btn"
+        style={{ width: 24, height: 24 }}
+        title="Redo (Ctrl+Shift+Z)"
+        disabled={!canRedo}
+        onClick={performRedo}
+      >
+        <Redo2 size={13} />
+      </button>
+    </div>
+  );
+}
+
+/** One 28px row: undo/redo | mode tabs | Snap | PPU. */
 export function Model3DToolOptionsBar() {
   const studio3d = useEditorStore((s) => s.studio3d);
   const patchStudio3D = useEditorStore((s) => s.patchStudio3D);
@@ -88,15 +91,12 @@ export function Model3DToolOptionsBar() {
 
   const ppu = pixelEngine.model3d.pixelsPerUnit;
 
-  const handleCameraPreset = (preset: Rotate3DCameraPreset) => {
-    applyStudio3DCameraPreset(preset);
-    if (preset.id !== ROTATE3D_CAMERA_PRESETS.iso2to1.id && studio3d.gridMode === "isometric") {
-      patchStudio3D({ gridMode: "perspective", perspective: 0.35 });
-    }
-  };
-
   return (
-    <div className="tool-options-bar">
+    <div className="tool-options-bar m3d-options-row">
+      <Studio3DUndoRedo />
+
+      <div className="option-divider" />
+
       <Studio3DModeSwitcher />
 
       <div className="option-divider" />
@@ -134,86 +134,6 @@ export function Model3DToolOptionsBar() {
           <option value={16}>16 px/m</option>
           <option value={32}>32 px/m</option>
         </select>
-      </div>
-
-      <div className="option-divider" />
-
-      <div className="options-group">
-        <span className="option-label">Shading</span>
-        {SHADING_OPTIONS.map((sh) => (
-          <button
-            key={sh.id}
-            type="button"
-            className={`mini-btn ${studio3d.shadingMode === sh.id ? "active" : ""}`}
-            onClick={() => patchStudio3D({ shadingMode: sh.id })}
-          >
-            {sh.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          className={`mini-btn ${studio3d.wireframeOverlay ? "active" : ""}`}
-          onClick={() =>
-            patchStudio3D({ wireframeOverlay: !studio3d.wireframeOverlay })
-          }
-          title="Toggle Wireframe Overlay"
-        >
-          Wire
-        </button>
-        <button
-          type="button"
-          className={`mini-btn ${studio3d.cullBackfacesInView ? "active" : ""}`}
-          onClick={() =>
-            patchStudio3D({
-              cullBackfacesInView: !studio3d.cullBackfacesInView,
-            })
-          }
-          title="See-Through Room Walls (Backface Auto-Hide)"
-        >
-          See-Through
-        </button>
-      </div>
-
-      <div className="option-divider" />
-
-      <div className="options-group">
-        <span className="option-label">Cam</span>
-        {MODEL_CAMERA_PRESETS.map((item) => (
-          <button
-            key={item.preset.id}
-            type="button"
-            className="mini-btn"
-            title={`Camera Preset: ${item.label}`}
-            onClick={() => handleCameraPreset(item.preset)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="options-group" style={{ marginLeft: "auto" }}>
-        <button
-          type="button"
-          className={`mini-btn ${studio3d.uvDrawerOpen ? "active" : ""}`}
-          onClick={() =>
-            patchStudio3D({ uvDrawerOpen: !studio3d.uvDrawerOpen })
-          }
-          title="Toggle 2D Pixel-UV Editor Drawer"
-        >
-          <LayoutGrid size={12} />
-          <span>UV Drawer</span>
-        </button>
-        <button
-          type="button"
-          className="export-cta"
-          onClick={() => {
-            void downloadExportedModelAction("glb");
-          }}
-          title="Export Low-Poly 3D Scene to .GLB"
-        >
-          <Download size={12} />
-          <span>Export .GLB</span>
-        </button>
       </div>
     </div>
   );

@@ -4593,3 +4593,125 @@
   color: var(--text-muted);
   background: var(--bg-root);
 }
+
+/* Focus mode (session-only): canvas plus floating palettes */
+.workspace-middle {
+  position: relative;
+}
+
+.focus-tool-palette {
+  position: absolute;
+  top: 44px;
+  left: 8px;
+  z-index: 40;
+}
+
+.focus-tool-palette .tool-rail {
+  width: var(--toolrail-width);
+  padding: 4px 0;
+  border: 1px solid var(--border-strong);
+}
+
+.focus-color-strip {
+  position: absolute;
+  left: 8px;
+  bottom: 34px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 16px);
+  padding: 4px 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+}
+
+.focus-fgbg {
+  position: relative;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.focus-fgbg-fg,
+.focus-fgbg-bg {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border-strong);
+}
+
+.focus-fgbg-fg {
+  top: 0;
+  left: 0;
+}
+
+.focus-fgbg-bg {
+  right: 0;
+  bottom: 0;
+}
+
+.focus-fgbg-icon {
+  position: absolute;
+  right: 0;
+  top: 0;
+  color: var(--text-secondary);
+}
+
+.focus-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 460px;
+  max-height: 52px;
+  overflow: hidden;
+}
+
+.focus-swatch {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.focus-swatch:hover,
+.focus-swatch.active {
+  border-color: var(--text-primary);
+}
+
+.focus-exit-btn {
+  width: auto;
+  padding: 0 8px;
+  gap: 5px;
+  font-size: var(--fs-xs);
+}
+
+.export-split {
+  position: relative;
+  display: inline-flex;
+}
+
+.export-split .export-cta:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.export-split-caret {
+  padding: 0 4px;
+  border-left: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.export-split-menu {
+  top: calc(100% + 4px);
+  right: 0;
+  left: auto;
+  min-width: 150px;
+}
+
+.m3d-options-row {
+  justify-content: flex-start;
+}

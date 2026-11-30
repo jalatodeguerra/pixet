@@ -21,9 +21,11 @@ import { useVisibleBottomEditors } from "./components/areas/useAreaLayout";
 import { ImportTilesetModal } from "./components/tiles/ImportTilesetModal";
 import { ToolOptionsBar } from "./components/ToolOptionsBar";
 import { ToolRail } from "./components/ToolRail";
+import { FocusDrawPalette } from "./components/draw/FocusDrawPalette";
 import { TopBar } from "./components/TopBar";
 import { Viewport } from "./components/Viewport";
 import { commandRegistry, type CommandDef } from "./engine/config/commands";
+import { focusChordIsReserved } from "./engine/config/focusMode";
 import { formatEventToChord } from "./engine/config/keybindings";
 import {
   currentCommandContext,
@@ -92,7 +94,9 @@ import {
 import { loadShowOnStartup } from "./engine/io/recentFiles";
 
 export function App() {
-  const panelsCollapsed = useEditorStore((s) => s.panelsCollapsed);
+  const panelsCollapsedRaw = useEditorStore((s) => s.panelsCollapsed);
+  const focusMode = useEditorStore((s) => s.focusMode);
+  const panelsCollapsed = panelsCollapsedRaw || focusMode;
   const workspaceMode = useEditorStore((s) => s.workspaceMode);
   const bottomEditors = useVisibleBottomEditors();
   const setRightPanelWidth = useEditorStore((s) => s.setRightPanelWidth);
@@ -226,6 +230,20 @@ export function App() {
       }
 
       if (isEditable(e.target)) {
+        return;
+      }
+
+      // Focus mode: Tab where it is free, Ctrl+. everywhere (Tab is Object/Edit in 3D Model).
+      if (
+        boundCmd?.id === "view.focusMode" &&
+        !focusChordIsReserved(chord, {
+          workspace: stNow.workspaceMode,
+          workspaceKind: stNow.studio3d.workspaceKind,
+          subMode: stNow.studio3d.subMode,
+        })
+      ) {
+        e.preventDefault();
+        if (!e.repeat) boundCmd.run();
         return;
       }
 
@@ -421,12 +439,6 @@ export function App() {
             });
             stNow.setStatusMessage(`Deleted ${ids.length} node(s)`);
           }
-          return;
-        }
-
-        if (e.key === "Tab") {
-          e.preventDefault();
-          stNow.togglePanelsCollapsed();
           return;
         }
 
@@ -819,12 +831,6 @@ export function App() {
         return;
       }
 
-      if (e.key === "Tab") {
-        e.preventDefault();
-        state.togglePanelsCollapsed();
-        return;
-      }
-
       if (e.key === "Enter") {
         e.preventDefault();
         if (state.freeTransformActive) {
@@ -993,7 +999,7 @@ export function App() {
     >
       <ErrorBoundary name="Top bar" fallback="region">
         <TopBar />
-        <ToolOptionsBar />
+        {!focusMode && <ToolOptionsBar />}
       </ErrorBoundary>
 
       <main className="workspace-main">
@@ -1001,6 +1007,11 @@ export function App() {
           {!panelsCollapsed && workspaceMode !== "nodes" && (
             <ErrorBoundary name="Tool rail" fallback="region">
               <ToolRail />
+            </ErrorBoundary>
+          )}
+          {focusMode && workspaceMode === "draw" && (
+            <ErrorBoundary name="Focus palette" fallback="region">
+              <FocusDrawPalette />
             </ErrorBoundary>
           )}
           {!panelsCollapsed && (
