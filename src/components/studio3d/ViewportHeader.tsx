@@ -30,12 +30,23 @@ interface HeaderMenuProps {
   title: string;
   align?: "left" | "right";
   testId?: string;
+  /** Position the popup with `position: fixed` so scrolling/clipping parents
+   *  (like the options bar, which scrolls horizontally) don't cut it off. */
+  fixed?: boolean;
   children: (close: () => void) => ReactNode;
 }
 
-/** Small flat dropdown used by the viewport header. */
-function HeaderMenu({ label, title, align = "left", testId, children }: HeaderMenuProps) {
+/** Small flat dropdown used by the viewport header and the 3D options bar. */
+export function HeaderMenu({
+  label,
+  title,
+  align = "left",
+  testId,
+  fixed = false,
+  children,
+}: HeaderMenuProps) {
   const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -63,13 +74,31 @@ function HeaderMenu({ label, title, align = "left", testId, children }: HeaderMe
         aria-haspopup="menu"
         aria-expanded={open}
         data-testid={testId}
-        onClick={() => setOpen((v) => !v)}
+        onClick={(e) => {
+          if (fixed) setAnchor(e.currentTarget.getBoundingClientRect());
+          setOpen((v) => !v);
+        }}
       >
         <span>{label}</span>
         <ChevronDown size={10} />
       </button>
       {open && (
-        <div className={`m3d-vh-popup align-${align}`} role="menu">
+        <div
+          className={`m3d-vh-popup align-${align}`}
+          role="menu"
+          style={
+            fixed && anchor
+              ? {
+                  position: "fixed",
+                  top: anchor.bottom + 3,
+                  ...(align === "right"
+                    ? { right: window.innerWidth - anchor.right, left: "auto" }
+                    : { left: anchor.left }),
+                  zIndex: 1000,
+                }
+              : undefined
+          }
+        >
           {children(() => setOpen(false))}
         </div>
       )}
@@ -77,7 +106,7 @@ function HeaderMenu({ label, title, align = "left", testId, children }: HeaderMe
   );
 }
 
-function MenuItem({
+export function MenuItem({
   label,
   hint,
   checked,
