@@ -46,3 +46,23 @@ export function requestBoxSelect(): string | null {
 export function isModalActive(): boolean {
   return handlers?.isActive() ?? false;
 }
+
+/** Pointer-dependent Edit Mode actions that need the viewport's camera and raycaster. */
+export interface EditBridgeHandlers {
+  /** L: select everything linked to the element under the cursor; null on success, else a reason. */
+  selectLinkedAtCursor(): string | null;
+}
+
+let editHandlers: EditBridgeHandlers | null = null;
+
+export function registerEditBridge(next: EditBridgeHandlers): () => void {
+  editHandlers = next;
+  return () => {
+    if (editHandlers === next) editHandlers = null;
+  };
+}
+
+export function requestSelectLinkedAtCursor(): string | null {
+  if (!editHandlers) return "Open the 3D viewport to use select linked";
+  return editHandlers.selectLinkedAtCursor();
+}

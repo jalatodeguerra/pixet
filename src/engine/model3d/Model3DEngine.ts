@@ -265,6 +265,11 @@ export class Model3DEngine {
   selectedVertices: Record<string, number[]> = {};
   selectedEdges: Record<string, Array<[number, number]>> = {};
   selectedFaces: Record<string, string[]> = {};
+  /**
+   * Edit Mode H / Shift+H: face ids hidden per mesh node. Transient view state:
+   * not part of snapshots (so never saved or exported) and cleared when Edit Mode ends.
+   */
+  hiddenFaces: Record<string, string[]> = {};
 
   version = 0;
   private nextId = 1;
@@ -312,6 +317,7 @@ export class Model3DEngine {
     this.selectedVertices = {};
     this.selectedEdges = {};
     this.selectedFaces = {};
+    this.hiddenFaces = {};
     this.nextId = 1;
     this.bumpVersion();
   }
@@ -659,6 +665,7 @@ export class Model3DEngine {
 
   setSelectionGranularity(granularity: SelectionGranularity): void {
     this.selectionGranularity = granularity;
+    if (granularity === "object") this.hiddenFaces = {};
     this.bumpVersion();
   }
 

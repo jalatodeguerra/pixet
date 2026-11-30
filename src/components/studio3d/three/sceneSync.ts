@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { DEFAULT_MODEL3D_MATERIAL_ID, type Model3DEngine } from "../../../engine/model3d/Model3DEngine";
 import type { EvaluatedNodePose } from "../../../engine/model3d/animEval";
+import { pixelEngine } from "../../../engine/document/PixelEngine";
+import { withoutHiddenFaces } from "../../../engine/model3d/meshSelect";
 import { getEvaluatedMesh, type ModifierContext } from "../../../engine/model3d/modifiers";
 import {
   buildPaddedTilesetAtlas,
@@ -55,6 +57,11 @@ export interface SyncSceneOptions {
    * The active node in Edit Mode always gets one (plus a visible wire cage).
    */
   pickBaseMesh?: boolean;
+}
+
+/** Edit Mode hidden faces (H) are neither drawn nor pickable. */
+function viewMesh(node: ModelNode, mesh: PolyMeshData): PolyMeshData {
+  return withoutHiddenFaces(mesh, pixelEngine.model3d.hiddenFaces[node.id]);
 }
 
 /** Marks the invisible base-mesh picking proxy that is a child of a modifier-evaluated mesh. */
@@ -114,7 +121,7 @@ function buildCageObjects(
   withWire: boolean
 ): { pick: THREE.Mesh; wire: THREE.LineSegments | null; triangleCount: number } | null {
   if (!node.mesh) return null;
-  const base = buildPolyMeshGeometry(node.mesh, node.transform.pivot, ppu, opts);
+  const base = buildPolyMeshGeometry(viewMesh(node, node.mesh), node.transform.pivot, ppu, opts);
   if (base.triangleCount <= 0) {
     base.geometry.dispose();
     return null;
@@ -131,7 +138,7 @@ function buildCageObjects(
   let wire: THREE.LineSegments | null = null;
   if (withWire) {
     wire = new THREE.LineSegments(
-      buildCageWireGeometry(node.mesh, node.transform.pivot, ppu),
+      buildCageWireGeometry(viewMesh(node, node.mesh), node.transform.pivot, ppu),
       new THREE.LineBasicMaterial({
         color: 0xf5b041,
         transparent: true,
@@ -774,7 +781,7 @@ export function syncModel3DScene(
     } else if (node.kind === "mesh" && node.mesh) {
       displayMesh = getEvaluatedMesh(node, modifierContext) ?? node.mesh;
       built = buildPolyMeshGeometry(
-        displayMesh,
+        viewMesh(node, displayMesh),
         node.transform.pivot,
         ppu,
         opts,
@@ -952,7 +959,7 @@ export function updateMeshNodeGeometryInPlace(
   const safePpu = Math.max(1, ppu);
   // Displayed geometry is the modifier-evaluated mesh (cached; fingerprint tracks vertex edits).
   const displayMesh = getEvaluatedMesh(node, "viewport") ?? node.mesh;
-  const built = buildPolyMeshGeometry(displayMesh, node.transform.pivot, safePpu, syncOpts);
+  const built = buildPolyMeshGeometry(viewMesh(node, displayMesh), node.transform.pivot, safePpu, syncOpts);
   if (built.triangleCount <= 0) {
     built.geometry.dispose();
     return;
@@ -968,7 +975,7 @@ export function updateMeshNodeGeometryInPlace(
   for (const child of nodeObj.children) {
     if (child.userData?.[CAGE_PICK_FLAG] && child instanceof THREE.Mesh) {
       // Rebuild the base-mesh picking proxy.
-      const base = buildPolyMeshGeometry(node.mesh, node.transform.pivot, safePpu, syncOpts);
+      const base = buildPolyMeshGeometry(viewMesh(node, node.mesh), node.transform.pivot, safePpu, syncOpts);
       const oldCage = child.geometry;
       child.geometry = base.geometry;
       oldCage?.dispose();
@@ -977,7 +984,7 @@ export function updateMeshNodeGeometryInPlace(
       cud.faceIds = base.faceIds;
     } else if (child instanceof THREE.LineSegments && child.userData?.[CAGE_WIRE_FLAG]) {
       const oldWire = child.geometry;
-      child.geometry = buildCageWireGeometry(node.mesh, node.transform.pivot, safePpu);
+      child.geometry = buildCageWireGeometry(viewMesh(node, node.mesh), node.transform.pivot, safePpu);
       oldWire?.dispose();
     } else if (child instanceof THREE.LineSegments && child.userData?.isOverlayHelper) {
       const oldEdges = child.geometry;
