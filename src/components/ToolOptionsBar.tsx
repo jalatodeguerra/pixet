@@ -1,19 +1,11 @@
 import {
-  Box,
   Brush,
   Check,
-  Contrast,
-  EyeOff,
   FlipHorizontal2,
   FlipVertical2,
-  Grid2x2,
-  Grid3x3,
-  Infinity as InfinityIcon,
-  LayoutGrid,
   Redo2,
   RotateCcw,
   RotateCw,
-  Ruler,
   Sparkles,
   Square,
   Undo2,
@@ -44,6 +36,7 @@ import {
   NodesToolOptionsBarAsync,
   Studio3DToolOptionsBarAsync,
 } from "./lazyWorkspaces";
+import { SymmetryMenu } from "./draw/SymmetryMenu";
 import { TileToolOptionsBar } from "./tiles/TileToolOptionsBar";
 
 const DITHER_PATTERNS: Array<{ id: DitherPattern; label: string }> = [
@@ -99,53 +92,14 @@ export function ToolOptionsBar() {
   const toggleShapeFilled = useEditorStore((s) => s.toggleShapeFilled);
   const fillContiguous = useEditorStore((s) => s.fillContiguous);
   const toggleFillContiguous = useEditorStore((s) => s.toggleFillContiguous);
-  const symmetryX = useEditorStore((s) => s.symmetryX);
-  const toggleSymmetryX = useEditorStore((s) => s.toggleSymmetryX);
-  const symmetryY = useEditorStore((s) => s.symmetryY);
-  const toggleSymmetryY = useEditorStore((s) => s.toggleSymmetryY);
-  const symmetryAxisX = useEditorStore((s) => s.symmetryAxisX);
-  const setSymmetryAxisX = useEditorStore((s) => s.setSymmetryAxisX);
-  const symmetryAxisY = useEditorStore((s) => s.symmetryAxisY);
-  const setSymmetryAxisY = useEditorStore((s) => s.setSymmetryAxisY);
-  const symmetryDiag45 = useEditorStore((s) => s.symmetryDiag45);
-  const toggleSymmetryDiag45 = useEditorStore((s) => s.toggleSymmetryDiag45);
-  const symmetryDiag135 = useEditorStore((s) => s.symmetryDiag135);
-  const toggleSymmetryDiag135 = useEditorStore((s) => s.toggleSymmetryDiag135);
-  const symmetryRadial = useEditorStore((s) => s.symmetryRadial);
-  const setSymmetryRadial = useEditorStore((s) => s.setSymmetryRadial);
-  const canvasWidth = useEditorStore((s) => s.canvasWidth);
-  const canvasHeight = useEditorStore((s) => s.canvasHeight);
-  const showGrid = useEditorStore((s) => s.showGrid);
-  const toggleShowGrid = useEditorStore((s) => s.toggleShowGrid);
-  const seamlessWrap = useEditorStore((s) => s.seamlessWrap);
-  const toggleSeamlessWrap = useEditorStore((s) => s.toggleSeamlessWrap);
-  const showTileGrid = useEditorStore((s) => s.showTileGrid);
-  const toggleShowTileGrid = useEditorStore((s) => s.toggleShowTileGrid);
-  const showIsoGrid = useEditorStore((s) => s.showIsoGrid);
-  const toggleShowIsoGrid = useEditorStore((s) => s.toggleShowIsoGrid);
   const isoBoxHeight = useEditorStore((s) => s.isoBoxHeight);
   const setIsoBoxHeight = useEditorStore((s) => s.setIsoBoxHeight);
-  const viewFlipH = useEditorStore((s) => s.viewFlipH);
-  const toggleViewFlipH = useEditorStore((s) => s.toggleViewFlipH);
-  const viewGrayscale = useEditorStore((s) => s.viewGrayscale);
-  const toggleViewGrayscale = useEditorStore((s) => s.toggleViewGrayscale);
-  const viewSilhouette = useEditorStore((s) => s.viewSilhouette);
-  const toggleViewSilhouette = useEditorStore((s) => s.toggleViewSilhouette);
-  const showRulers = useEditorStore((s) => s.showRulers);
-  const toggleShowRulers = useEditorStore((s) => s.toggleShowRulers);
-  const showCustomGrid = useEditorStore((s) => s.showCustomGrid);
-  const toggleShowCustomGrid = useEditorStore((s) => s.toggleShowCustomGrid);
-  const layers = useEditorStore((s) => s.layers);
-  const activeLayerId = useEditorStore((s) => s.activeLayerId);
   const canUndo = useEditorStore((s) => s.canUndo);
   const canRedo = useEditorStore((s) => s.canRedo);
   const hasSelection = useEditorStore((s) => s.hasSelection);
   const freeTransformActive = useEditorStore((s) => s.freeTransformActive);
   const freeTransformState = useEditorStore((s) => s.freeTransformState);
 
-  const activeLayer = layers.find((l) => l.id === activeLayerId);
-  const showTileControls =
-    workspaceMode === "tiles" || activeLayer?.kind === "tilemap";
 
   const showBrushShape =
     activeTool === "pencil" ||
@@ -174,12 +128,16 @@ export function ToolOptionsBar() {
     activeTool === "wand" ||
     activeTool === "move";
 
-  const symCenterX = canvasWidth / 2;
-  const symCenterY = canvasHeight / 2;
-  const effectiveAxisX = symmetryAxisX ?? symCenterX;
-  const effectiveAxisY = symmetryAxisY ?? symCenterY;
-  const symAxisShifted =
-    symmetryAxisX !== null || symmetryAxisY !== null;
+  const showSymmetry = !(
+    activeTool === "eyedropper" ||
+    activeTool === "marquee" ||
+    activeTool === "ellipseMarquee" ||
+    activeTool === "lasso" ||
+    activeTool === "polyLasso" ||
+    activeTool === "wand" ||
+    activeTool === "move" ||
+    activeTool === "tileStamp"
+  );
 
   if (workspaceMode === "nodes") {
     return <NodesToolOptionsBarAsync />;
@@ -547,6 +505,7 @@ export function ToolOptionsBar() {
           </>
         )}
 
+        {showBrushShape && (
         <button
           type="button"
           className={`toggle-chip ${pixelPerfect ? "active" : ""}`}
@@ -556,6 +515,7 @@ export function ToolOptionsBar() {
           <Sparkles size={12} />
           <span>Pixel-Perfect</span>
         </button>
+        )}
 
         {showShapeFillToggle && (
           <button
@@ -699,199 +659,7 @@ export function ToolOptionsBar() {
 
         <div className="option-divider" />
 
-        <span className="option-label">Symmetry</span>
-        <button
-          type="button"
-          className={`toggle-chip ${symmetryX ? "active" : ""}`}
-          onClick={toggleSymmetryX}
-          title="Mirror horizontally across symmetry X axis"
-        >
-          <FlipHorizontal2 size={12} />
-          <span>X</span>
-        </button>
-        <button
-          type="button"
-          className={`toggle-chip ${symmetryY ? "active" : ""}`}
-          onClick={toggleSymmetryY}
-          title="Mirror vertically across symmetry Y axis"
-        >
-          <FlipVertical2 size={12} />
-          <span>Y</span>
-        </button>
-        <button
-          type="button"
-          className={`toggle-chip ${symmetryDiag45 ? "active" : ""}`}
-          onClick={toggleSymmetryDiag45}
-          title="Diagonal 45° symmetry (\)"
-        >
-          <span>Diag \</span>
-        </button>
-        <button
-          type="button"
-          className={`toggle-chip ${symmetryDiag135 ? "active" : ""}`}
-          onClick={toggleSymmetryDiag135}
-          title="Diagonal 135° symmetry (/)"
-        >
-          <span>Diag /</span>
-        </button>
-        <label className="option-label" title="Radial symmetry segments">
-          <span>Radial</span>
-          <select
-            className="palette-select"
-            style={{ flex: "0 0 auto", width: "auto" }}
-            value={symmetryRadial}
-            onChange={(e) => setSymmetryRadial(Number(e.target.value))}
-          >
-            <option value={0}>Off</option>
-            {Array.from({ length: 11 }, (_, i) => i + 2).map((n) => (
-              <option key={n} value={n}>
-                {n}×
-              </option>
-            ))}
-          </select>
-        </label>
-        {(symmetryX ||
-          symmetryY ||
-          symmetryDiag45 ||
-          symmetryDiag135 ||
-          symmetryRadial >= 2) && (
-          <>
-            <label className="option-label" title="Symmetry X axis">
-              <span>AX</span>
-              <input
-                type="number"
-                className="draw-axis-input"
-                step={0.5}
-                value={effectiveAxisX}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) setSymmetryAxisX(v);
-                }}
-              />
-            </label>
-            <label className="option-label" title="Symmetry Y axis">
-              <span>AY</span>
-              <input
-                type="number"
-                className="draw-axis-input"
-                step={0.5}
-                value={effectiveAxisY}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) setSymmetryAxisY(v);
-                }}
-              />
-            </label>
-            {symAxisShifted && (
-              <button
-                type="button"
-                className="toggle-chip"
-                onClick={() => {
-                  setSymmetryAxisX(null);
-                  setSymmetryAxisY(null);
-                }}
-                title="Reset symmetry axes to canvas center"
-              >
-                <span>Center</span>
-              </button>
-            )}
-          </>
-        )}
-
-        <div className="option-divider" />
-
-        <button
-          type="button"
-          className={`toggle-chip ${showGrid ? "active" : ""}`}
-          onClick={toggleShowGrid}
-          title="Toggle pixel grid overlay"
-        >
-          <Grid3x3 size={12} />
-          <span>Pixel Grid</span>
-        </button>
-
-        <button
-          type="button"
-          className={`toggle-chip ${seamlessWrap ? "active" : ""}`}
-          onClick={toggleSeamlessWrap}
-          title="Seamless Wrap Mode (tile canvas 3×3 & wrap strokes)"
-        >
-          <InfinityIcon size={12} />
-          <span>Wrap</span>
-        </button>
-
-        {showTileControls && (
-          <button
-            type="button"
-            className={`toggle-chip ${showTileGrid ? "active" : ""}`}
-            onClick={toggleShowTileGrid}
-            title="Toggle tile grid overlay"
-          >
-            <Grid2x2 size={12} />
-            <span>Tile Grid</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          className={`toggle-chip ${showIsoGrid ? "active" : ""}`}
-          onClick={toggleShowIsoGrid}
-          title="Toggle 2:1 Isometric Grid (Shift+Line snaps to 2:1 iso axis)"
-        >
-          <Box size={12} />
-          <span>Iso Grid</span>
-        </button>
-
-        {workspaceMode === "draw" && (
-          <>
-            <div className="option-divider" />
-            <button
-              type="button"
-              className={`toggle-chip ${viewFlipH ? "active" : ""}`}
-              onClick={toggleViewFlipH}
-              title="Non-destructive Flip View Horizontal (H)"
-            >
-              <FlipHorizontal2 size={12} />
-              <span>Flip H</span>
-            </button>
-            <button
-              type="button"
-              className={`toggle-chip ${viewGrayscale ? "active" : ""}`}
-              onClick={toggleViewGrayscale}
-              title="Non-destructive Grayscale Value Check"
-            >
-              <Contrast size={12} />
-              <span>Gray</span>
-            </button>
-            <button
-              type="button"
-              className={`toggle-chip ${viewSilhouette ? "active" : ""}`}
-              onClick={toggleViewSilhouette}
-              title="Non-destructive Silhouette Check"
-            >
-              <EyeOff size={12} />
-              <span>Silh</span>
-            </button>
-            <button
-              type="button"
-              className={`toggle-chip ${showRulers ? "active" : ""}`}
-              onClick={toggleShowRulers}
-              title="Toggle Pixel Rulers & Guides"
-            >
-              <Ruler size={12} />
-              <span>Rulers</span>
-            </button>
-            <button
-              type="button"
-              className={`toggle-chip ${showCustomGrid ? "active" : ""}`}
-              onClick={toggleShowCustomGrid}
-              title="Toggle Custom Grid Overlay"
-            >
-              <LayoutGrid size={12} />
-              <span>C-Grid</span>
-            </button>
-          </>
-        )}
+        {showSymmetry && <SymmetryMenu />}
 
         {activeTool === "isoBox" && (
           <label className="option-label">
@@ -910,12 +678,6 @@ export function ToolOptionsBar() {
         )}
       </div>
 
-      <div className="mode-hint">
-        {workspaceMode === "tiles" &&
-          "Tiles Mode · Stamp tiles (T) or live-edit instances with Pencil (B)"}
-        {workspaceMode === "draw" &&
-          "Draw Mode · Scroll to zoom · Space+Drag to pan"}
-      </div>
     </div>
   );
 }

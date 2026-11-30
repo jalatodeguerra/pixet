@@ -15,7 +15,9 @@ import { drawPreviewComposite } from "./areas/previewRender";
 type PreviewBackdrop = "checker" | "dark" | "light";
 
 export function FloatingPreview() {
-  const show = useEditorStore((s) => s.showFloatingPreview);
+  const show = useEditorStore((s) =>
+    s.workspaceMode === "draw" ? s.showDrawFloatingPreview : s.showFloatingPreview
+  );
   const setShow = useEditorStore((s) => s.setShowFloatingPreview);
   const canvasWidth = useEditorStore((s) => s.canvasWidth);
   const canvasHeight = useEditorStore((s) => s.canvasHeight);

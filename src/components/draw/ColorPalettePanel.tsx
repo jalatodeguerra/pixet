@@ -579,7 +579,7 @@ export function ColorPalettePanel() {
               className="palette-select"
               aria-label="Sort Palette"
               value=""
-              style={{ fontSize: 11, padding: "2px 4px" }}
+              style={{ fontSize: 11, padding: "2px 4px", minWidth: 64 }}
               onChange={(e) => handleSortChange(e.target.value)}
             >
               <option value="" disabled>

@@ -136,6 +136,11 @@ export interface PanelLayoutState {
   areas: AreasState;
   /** 3D Studio Properties editor: last tab per sub-mode + collapsed sections. */
   properties: PropertiesPrefs;
+  /**
+   * Draw sidebar icon-tab strip: the selected panel per workspace. A missing or
+   * unavailable entry falls back to the first available tab.
+   */
+  sidebarTabs: Partial<Record<PanelWorkspace, PanelId>>;
   /** 3D Studio right panel: Outliner share of the panel height (see clampOutlinerRatio). */
   outlinerRatio: number;
 }
@@ -194,9 +199,64 @@ export function createDefaultPanelLayout(): PanelLayoutState {
     panelSides: {},
     hiddenPanels: {},
     areas: createDefaultAreas(),
+    sidebarTabs: {},
     properties: createDefaultPropertiesPrefs(),
     outlinerRatio: DEFAULT_OUTLINER_RATIO,
   };
+}
+
+/** Workspaces whose right sidebar shows one panel at a time as icon tabs. */
+export const TABBED_SIDEBAR_WORKSPACES: readonly PanelWorkspace[] = ["draw"];
+
+/** Panels never offered as tabs (they only open floating, via the Window menu). */
+export const NON_TAB_PANELS: readonly PanelId[] = ["brush"];
+
+export function isTabbedSidebarWorkspace(ws: string): boolean {
+  return (TABBED_SIDEBAR_WORKSPACES as readonly string[]).includes(ws);
+}
+
+/**
+ * Panels currently shown as tabs in a workspace's right sidebar: docked on the
+ * right, not hidden, not floating. Floating / left-docked panels drop out.
+ */
+export function sidebarTabPanels(
+  state: Pick<
+    PanelLayoutState,
+    "dockedPanelOrder" | "detachedPanels" | "hiddenPanels" | "panelSides"
+  >,
+  ws: PanelWorkspace
+): PanelId[] {
+  if (!isTabbedSidebarWorkspace(ws)) return [];
+  return panelsOfWorkspace(state, ws).filter(
+    (id) =>
+      !NON_TAB_PANELS.includes(id) &&
+      !state.detachedPanels[id] &&
+      !isPanelHidden(state, id) &&
+      getPanelSide(state, id) === "right"
+  );
+}
+
+/** Selected tab, falling back to the first available one (null if none). */
+export function resolveSidebarTab(
+  state: Pick<
+    PanelLayoutState,
+    "dockedPanelOrder" | "detachedPanels" | "hiddenPanels" | "panelSides" | "sidebarTabs"
+  >,
+  ws: PanelWorkspace
+): PanelId | null {
+  const tabs = sidebarTabPanels(state, ws);
+  const picked = state.sidebarTabs[ws];
+  if (picked && tabs.includes(picked)) return picked;
+  return tabs[0] ?? null;
+}
+
+export function setSidebarTabState(
+  state: PanelLayoutState,
+  ws: PanelWorkspace,
+  id: PanelId
+): PanelLayoutState {
+  if (PANEL_WORKSPACE_MAP[id] !== ws || state.sidebarTabs[ws] === id) return state;
+  return { ...state, sidebarTabs: { ...state.sidebarTabs, [ws]: id } };
 }
 
 export function getPanelSide(state: Pick<PanelLayoutState, "panelSides">, id: PanelId): DockSide {
@@ -422,6 +482,9 @@ export function resetWorkspaceLayoutState(
     panelSides: keep(state.panelSides),
     hiddenPanels: keep(state.hiddenPanels),
     areas: resetAreas(state.areas, ws),
+    sidebarTabs: Object.fromEntries(
+      Object.entries(state.sidebarTabs).filter(([k]) => k !== ws)
+    ) as PanelLayoutState["sidebarTabs"],
     properties:
       ws === "studio3d" ? createDefaultPropertiesPrefs() : state.properties,
     outlinerRatio:
@@ -566,12 +629,27 @@ function parsePanelLayoutObject(parsed: unknown): PanelLayoutState {
     }
   }
 
+  const sidebarTabs: PanelLayoutState["sidebarTabs"] = {};
+  if (src.sidebarTabs && typeof src.sidebarTabs === "object") {
+    for (const [ws, v] of Object.entries(src.sidebarTabs)) {
+      if (
+        (ALL_WORKSPACES as string[]).includes(ws) &&
+        typeof v === "string" &&
+        validIds.has(v) &&
+        PANEL_WORKSPACE_MAP[v as PanelId] === ws
+      ) {
+        sidebarTabs[ws as PanelWorkspace] = v as PanelId;
+      }
+    }
+  }
+
   return {
     detachedPanels,
     dockedPanelOrder,
     panelSides,
     hiddenPanels,
     areas: sanitizeAreas(src.areas),
+    sidebarTabs,
     properties: sanitizePropertiesPrefs(src.properties),
     outlinerRatio: clampOutlinerRatio(src.outlinerRatio),
   };

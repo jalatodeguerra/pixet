@@ -18,8 +18,11 @@ import {
   clampFloatingRect,
   type DockSide,
   getMaxZOrder,
+  isTabbedSidebarWorkspace,
+  NON_TAB_PANELS,
   PANEL_WORKSPACE_MAP,
   type PanelId,
+  resolveSidebarTab,
 } from "../engine/ui/panelLayout";
 import { useEditorStore } from "../store/editorStore";
 
@@ -169,6 +172,7 @@ export function DockablePanelSection({
   const openContextMenu = useEditorStore((s) => s.openContextMenu);
   const panelSides = useEditorStore((s) => s.panelSides);
   const hiddenPanels = useEditorStore((s) => s.hiddenPanels);
+  const sidebarTabs = useEditorStore((s) => s.sidebarTabs);
   const floatingHost = usePortalHost("floating-panels-root");
   const leftHost = usePortalHost("left-dock-root");
 
@@ -366,6 +370,21 @@ export function DockablePanelSection({
 
   if (hidden) return null;
 
+  // Draw sidebar: right-docked panels show one at a time via the icon tab strip.
+  const tabbed =
+    !detachedRect &&
+    dockSide === "right" &&
+    workspaceMode === panelWorkspace &&
+    isTabbedSidebarWorkspace(panelWorkspace);
+  if (tabbed) {
+    if ((NON_TAB_PANELS as readonly PanelId[]).includes(id)) return null;
+    const activeTab = resolveSidebarTab(
+      { dockedPanelOrder, detachedPanels, hiddenPanels, panelSides, sidebarTabs },
+      panelWorkspace
+    );
+    if (activeTab !== id) return null;
+  }
+
   const openPanelMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -520,7 +539,7 @@ export function DockablePanelSection({
 
   const section = (
     <section
-      className="panel-section"
+      className={`panel-section${tabbed ? " is-tabbed" : ""}`}
       data-panel-id={id}
       style={{
         ...(dockedOrderIdx >= 0 ? { order: dockedOrderIdx } : undefined),
@@ -528,6 +547,13 @@ export function DockablePanelSection({
       }}
     >
       <div className="panel-header" onContextMenu={openPanelMenu}>
+        {tabbed ? (
+          <span className="panel-tab-title">
+            {icon}
+            <span>{title}</span>
+          </span>
+        ) : (
+          <>
         <span
           className="panel-drag-handle"
           title="Drag to reorder, move between docks, or pull out to detach"
@@ -545,6 +571,8 @@ export function DockablePanelSection({
           {icon}
           <span>{title}</span>
         </button>
+          </>
+        )}
         <div className="panel-header-actions">
           {actions}
           <button
@@ -558,7 +586,7 @@ export function DockablePanelSection({
           </button>
         </div>
       </div>
-      {open && <div className="panel-body">{children}</div>}
+      {(open || tabbed) && <div className="panel-body">{children}</div>}
     </section>
   );
 

@@ -16,7 +16,6 @@ import {
   NodesWorkspaceAsync,
   Studio3DViewportAsync,
 } from "./components/lazyWorkspaces";
-import { StatusBar } from "./components/StatusBar";
 import { BottomAreas } from "./components/areas/BottomAreas";
 import { useVisibleBottomEditors } from "./components/areas/useAreaLayout";
 import { ImportTilesetModal } from "./components/tiles/ImportTilesetModal";
@@ -913,8 +912,7 @@ export function App() {
         setLeftPanelWidth(e.clientX - left);
       }
       if (draggingTimeline) {
-        // Status bar is 24px at bottom
-        setTimelineHeight(window.innerHeight - 24 - e.clientY);
+        setTimelineHeight(window.innerHeight - e.clientY);
       }
     };
 
@@ -1062,7 +1060,11 @@ export function App() {
       </main>
 
       <DocumentDialogs />
-      <StatusBar />
+      {statusMessage && (
+        <div className="status-toast-float" role="status" aria-live="polite">
+          {statusMessage}
+        </div>
+      )}
       <ErrorBoundary name="Dialogs" fallback="region">
         <ExportModal />
         <RigExportModal />

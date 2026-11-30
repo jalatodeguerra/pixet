@@ -27,7 +27,12 @@ import { commandRegistry } from "../engine/config/commands";
 import { ensureCommandsRegistered, runCommandById } from "./commands/appCommands";
 import { syncRigHistoryFlags } from "../engine/rig/rigActions";
 import { useTimelineAllowed, useVisibleBottomEditors } from "./areas/useAreaLayout";
-import { DEFAULT_DOCKED_ORDER, PANEL_TITLES } from "../engine/ui/panelLayout";
+import {
+  DEFAULT_DOCKED_ORDER,
+  isTabbedSidebarWorkspace,
+  NON_TAB_PANELS,
+  PANEL_TITLES,
+} from "../engine/ui/panelLayout";
 import {
   useEditorStore,
   WorkspaceMode,
@@ -132,6 +137,16 @@ export function TopBar() {
   const bottomAreaShown = useVisibleBottomEditors().length > 0;
   const timelineAllowed = useTimelineAllowed();
   const setFilterModalOpen = useEditorStore((s) => s.setFilterModalOpen);
+  const detachedPanels = useEditorStore((s) => s.detachedPanels);
+  const detachPanel = useEditorStore((s) => s.detachPanel);
+  const documentName = useEditorStore((s) => s.documentName);
+  const isDocumentDirty = useEditorStore((s) => s.isDocumentDirty);
+  const canvasWidth = useEditorStore((s) => s.canvasWidth);
+  const canvasHeight = useEditorStore((s) => s.canvasHeight);
+  const floatingPreviewOn = useEditorStore((s) =>
+    s.workspaceMode === "draw" ? s.showDrawFloatingPreview : s.showFloatingPreview
+  );
+  const toggleFloatingPreview = useEditorStore((s) => s.toggleFloatingPreview);
 
   const [openMenu, setOpenMenu] = useState<MenuKey | null>(null);
   const menuStripRef = useRef<HTMLDivElement>(null);
@@ -157,12 +172,35 @@ export function TopBar() {
             disabled: true,
           },
         ]
-      : wsPanels.map<MenuItem>((id) => ({
-          label: PANEL_TITLES[id],
-          checked: hiddenPanels[id] !== true,
-          keepOpen: true,
-          action: () => togglePanelHidden(id),
-        }))),
+      : wsPanels.map<MenuItem>((id) =>
+          NON_TAB_PANELS.includes(id) && isTabbedSidebarWorkspace(workspaceMode)
+            ? {
+                // Not part of the sidebar tab set: opens as a floating panel.
+                label: PANEL_TITLES[id],
+                checked: Boolean(detachedPanels[id]) && hiddenPanels[id] !== true,
+                keepOpen: true,
+                action: () => {
+                  if (detachedPanels[id] && hiddenPanels[id] !== true) {
+                    togglePanelHidden(id);
+                    return;
+                  }
+                  if (hiddenPanels[id] === true) togglePanelHidden(id);
+                  if (!detachedPanels[id]) detachPanel(id, { x: 80, y: 60, width: 280 });
+                },
+              }
+            : {
+                label: PANEL_TITLES[id],
+                checked: hiddenPanels[id] !== true,
+                keepOpen: true,
+                action: () => togglePanelHidden(id),
+              }
+        )),
+    {
+      label: "Floating Preview",
+      checked: floatingPreviewOn,
+      keepOpen: true,
+      action: () => toggleFloatingPreview(),
+    },
     SEPARATOR,
     {
       label: "Show Bottom Area",
@@ -261,7 +299,12 @@ export function TopBar() {
       menuCommand("Clear Guides", "view.clearGuides"),
       { label: "Toggle Side Panels", shortcut: "Tab", action: () => { togglePanelsCollapsed(); setOpenMenu(null); } },
       { label: "Toggle Timeline", action: () => { toggleTimelineCollapsed(); setOpenMenu(null); } },
-      menuCommand("Toggle Floating Preview", "view.floatingPreview"),
+      {
+        label: "Floating Preview",
+        checked: floatingPreviewOn,
+        keepOpen: true,
+        action: () => toggleFloatingPreview(),
+      },
       menuCommand("Zoom In", "view.zoomIn", "+"),
       menuCommand("Zoom Out", "view.zoomOut", "-"),
       menuCommand("Fit to Window", "view.zoomFit", "Ctrl+0"),
@@ -465,6 +508,25 @@ export function TopBar() {
           </div>
         )}
 
+        </div>
+
+        <div
+          className="topbar-doc"
+          title={`${documentName} (${canvasWidth}×${canvasHeight})${isDocumentDirty ? " - unsaved changes" : ""}`}
+        >
+          <span className="topbar-doc-name">{documentName}</span>
+          <span className="topbar-doc-size">
+            {canvasWidth}×{canvasHeight}
+          </span>
+          {isDocumentDirty && (
+            <span
+              className="doc-tab-dirty"
+              title="Unsaved changes"
+              aria-label="Unsaved changes"
+            >
+              {"\u2022"}
+            </span>
+          )}
         </div>
 
         <button
