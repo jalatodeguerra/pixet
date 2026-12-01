@@ -1233,7 +1233,7 @@ export function Model3DSidebar() {
           <span className="mode-hint">
             {engine.selectionGranularity === "object"
               ? "Object Mode — Tab enters Edit Mode. G / R / S grab, rotate, scale; B box select; Shift+D duplicate; Ctrl+J join; F3 search."
-              : "Edit Mode — 1/2/3 vertex/edge/face · G/R/S transform · E extrude · I inset · Ctrl+B bevel · Ctrl+R loop cut · M merge · F fill · P separate · Shift+D duplicate · H hide (Shift+H unselected, Alt+H reveal) · L / Ctrl+L select linked · Ctrl+Numpad +/- grow/shrink · Ctrl+click path · A all · X delete · F3 search · Tab exits."}
+              : "Edit Mode — 1/2/3 vertex/edge/face · G/R/S transform · E extrude · I inset · Ctrl+B bevel · Ctrl+R interactive loop cut (wheel = cuts) · G G / Shift+V edge / vertex slide · M merge · F fill · P separate · Shift+D duplicate · H hide (Shift+H unselected, Alt+H reveal) · L / Ctrl+L select linked · Ctrl+Numpad +/- grow/shrink · Ctrl+click path · A all · X delete · F3 search · Tab exits."}
           </span>
 </PropSection>)}
 {activeTab === "data" && studio3d.subMode === "model" && (
@@ -1241,7 +1241,7 @@ export function Model3DSidebar() {
           {activeNode?.kind === "cuboid" && (
             <div className="m3d-list-card">
               <span className="mode-hint">
-                Convert active cuboid to mesh to run extrude, inset, loop cut &amp; weld ops.
+                Convert active cuboid to mesh to run extrude, inset, loop cut, slide &amp; weld ops.
               </span>
               <button
                 type="button"

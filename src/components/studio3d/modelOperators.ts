@@ -9,7 +9,7 @@ import {
   invertElementSelection,
   isEditMode,
   joinSelectedObjects,
-  loopCutOrSubdivide,
+  subdivideSelected,
   mergeSelectedAtCenter,
   revealHiddenElements,
   selectAllElements,
@@ -74,7 +74,10 @@ export const MODEL_OPERATORS: ModelOperator[] = [
   { id: "extrude", title: "Extrude Faces", category: "Edit Mode", shortcut: "E", keywords: ["pull"], run: () => startModelModal("extrude") },
   { id: "inset", title: "Inset Faces", category: "Edit Mode", shortcut: "I", run: () => startModelModal("inset") },
   { id: "bevel", title: "Bevel Edges / Vertices", category: "Edit Mode", shortcut: "Ctrl+B", keywords: ["chamfer"], run: () => startModelModal("bevel") },
-  { id: "loopCut", title: "Loop Cut / Subdivide", category: "Edit Mode", shortcut: "Ctrl+R", keywords: ["subdivide"], run: loopCutOrSubdivide },
+  { id: "loopCut", title: "Loop Cut", category: "Edit Mode", shortcut: "Ctrl+R", keywords: ["edge ring", "cut", "knife"], run: () => startModelModal("loopcut") },
+  { id: "subdivide", title: "Subdivide", category: "Edit Mode", shortcut: "", keywords: ["split", "faces", "edges"], run: subdivideSelected },
+  { id: "edgeSlide", title: "Edge Slide", category: "Edit Mode", shortcut: "G G", keywords: ["slide", "loop", "move along"], run: () => startModelModal("slide") },
+  { id: "vertexSlide", title: "Vertex Slide", category: "Edit Mode", shortcut: "Shift+V", keywords: ["slide", "move along"], run: () => startModelModal("vslide") },
   { id: "merge", title: "Merge at Center", category: "Edit Mode", shortcut: "M", keywords: ["weld"], run: mergeSelectedAtCenter },
   { id: "delete", title: "Delete Elements", category: "Edit Mode", shortcut: "X", keywords: ["remove"], run: () => { if (!deleteSelectedMeshElements()) say("Nothing selected to delete"); } },
   { id: "fill", title: "Fill / Bridge", category: "Edit Mode", shortcut: "F", keywords: ["face", "bridge"], run: fillOrBridgeSelectedElements },
@@ -104,7 +107,7 @@ export const MODEL_OPERATORS: ModelOperator[] = [
 
 /** Operators that only make sense in one mode. */
 const EDIT_ONLY = new Set([
-  "extrude", "inset", "bevel", "loopCut", "merge", "delete", "fill", "separate", "hide",
+  "extrude", "inset", "bevel", "loopCut", "subdivide", "edgeSlide", "vertexSlide", "merge", "delete", "fill", "separate", "hide",
   "hideUnselected", "reveal", "selectLinkedPick", "selectLinked", "grow", "shrink",
 ]);
 const OBJECT_ONLY = new Set(["joinObjects", "duplicateObjects"]);

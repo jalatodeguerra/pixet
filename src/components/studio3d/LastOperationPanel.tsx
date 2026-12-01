@@ -11,7 +11,7 @@ import { useEditorStore } from "../../store/editorStore";
 
 /**
  * Blender-style "Adjust Last Operation" panel (bottom-left of the viewport).
- * Shown after a confirmed extrude / inset / bevel; editing a value undoes the
+ * Shown after a confirmed extrude / inset / bevel / loop cut; editing a value undoes the
  * operator and re-runs it from the pre-op state.
  */
 export function LastOperationPanel() {
@@ -36,13 +36,14 @@ export function LastOperationPanel() {
         <div className="m3d-lastop-body">
           {fields.map((f) => (
             <label key={f.key} className="m3d-lastop-row">
-              <span>{f.label} (px)</span>
+              <span>{f.unit === "" ? f.label : `${f.label} (${f.unit ?? "px"})`}</span>
               <input
                 key={`${op.kind}-${f.key}-${op.params[f.key] ?? 0}`}
                 type="number"
                 className="m3d-num-input"
                 step={f.step}
                 min={f.min}
+                max={f.max}
                 defaultValue={op.params[f.key] ?? 0}
                 title="Enter or click away to re-run"
                 onKeyDown={(e) => {
@@ -52,7 +53,9 @@ export function LastOperationPanel() {
                 onBlur={(e) => {
                   const v = Number(e.target.value);
                   if (e.target.value === "" || !Number.isFinite(v)) return;
-                  const next = f.min !== undefined ? Math.max(f.min, v) : v;
+                  let next = f.min !== undefined ? Math.max(f.min, v) : v;
+                  if (f.max !== undefined) next = Math.min(f.max, next);
+                  if (f.integer) next = Math.round(next);
                   if (next !== (op.params[f.key] ?? 0)) rerunLastOperation({ [f.key]: next });
                 }}
               />

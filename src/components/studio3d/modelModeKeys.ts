@@ -6,7 +6,6 @@ import {
   invertElementSelection,
   isEditMode,
   joinSelectedObjects,
-  loopCutOrSubdivide,
   mergeSelectedAtCenter,
   revealHiddenElements,
   selectAllElements,
@@ -48,7 +47,9 @@ function start(kind: ModalRequestKind): void {
  *   Tab           Object <-> Edit Mode          1 / 2 / 3   vertex / edge / face (enters Edit Mode)
  *   G / R / S     modal grab / rotate / scale   B           box select
  *   E / I         extrude / inset faces         Ctrl+B      bevel
- *   Ctrl+R        loop cut / subdivide          M           merge at center
+ *   Ctrl+R        interactive loop cut          M           merge at center
+ *                 (hover an edge, wheel / PageUp/PageDown / digits = cuts, click, slide, click)
+ *   G G           edge slide (G again inside a grab)   Shift+V   vertex slide
  *   A / Alt+A     select all / none             Ctrl+I      invert selection
  *   X             delete elements               F           fill / bridge
  *   P             separate selection            Ctrl+J      join objects (Object Mode)
@@ -99,6 +100,11 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
       if (!e.repeat) duplicateAndGrab();
       return true;
     }
+    if (k === "v" && edit) {
+      e.preventDefault();
+      if (!e.repeat) start("vslide");
+      return true;
+    }
     if (k === "h" && edit) {
       e.preventDefault();
       if (!e.repeat) hideSelectedElements(true);
@@ -143,7 +149,7 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
     }
     if (key === "r") {
       e.preventDefault();
-      if (!e.repeat) loopCutOrSubdivide();
+      if (!e.repeat) start("loopcut");
       return true;
     }
     if (key === "i") {

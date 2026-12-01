@@ -345,39 +345,40 @@ export function mergeSelectedAtCenter(): void {
 }
 
 /**
- * Ctrl+R. Edge mode: cuts one loop through the ring of each selected edge (the
- * new loop crosses the selected edge at its midpoint and continues across the
- * quads on either side). Face mode: subdivides the selected faces once.
- * Vertex mode: asks for an edge.
+ * F3 "Subdivide" (the interactive Ctrl+R loop cut lives in the viewport's modal
+ * controller). Edge mode: cuts one centered loop through the ring of each selected
+ * edge. Face mode: subdivides the selected faces once. Vertex mode: asks for an edge.
  */
-export function loopCutOrSubdivide(): void {
+export function subdivideSelected(): void {
   const eng = pixelEngine.model3d;
   const gran = eng.selectionGranularity;
   const node = requireEditableMesh();
   if (!node) return;
   if (gran === "vertex") {
-    say("Loop cut needs an edge — press 2 and select one (or press 3 to subdivide faces)");
+    say("Subdivide needs edges or faces — press 2 or 3 and select some (Ctrl+R is the interactive loop cut)");
     return;
   }
   if (gran === "edge") {
     const edges = eng.selectedEdges[node.id] ?? [];
     if (edges.length === 0) {
-      say("Select an edge to cut a loop through");
+      say("Select an edge to cut a loop through, or use Ctrl+R to pick one with the mouse");
       return;
     }
     let cut = 0;
+    let split = 0;
     mutateModel3D("Loop Cut", (m) => {
       const n = m.getNode(node.id);
       if (!n || n.kind !== "mesh" || !n.mesh) return;
       const res = loopCutEdges(n.mesh, edges);
       cut = res.cutFaceCount;
+      split = res.splitTriangles;
       if (cut === 0) return;
       m.updateNode(node.id, { mesh: res.mesh });
       m.selectedEdges[node.id] = res.newEdges;
     });
     say(
       cut > 0
-        ? `Loop cut through ${cut} quad(s)`
+        ? `Loop cut through ${cut} quad(s)${split > 0 ? `, split ${split} triangle(s)` : ""}`
         : "No quad ring found at the selected edge (loop cut needs quads)"
     );
     return;

@@ -16,6 +16,24 @@ import {
 } from "../../../engine/model3d/boxSelect";
 import { clonePolyMeshData } from "../../../engine/model3d/Model3DEngine";
 import {
+  edgeSlideMoves,
+  pickSlideNeighbor,
+  planSlide,
+  slideFactorFromMouse,
+  slideVertices,
+  type SlideMove,
+  type SlidePlan,
+} from "../../../engine/model3d/edgeSlide";
+import { edgeKey } from "../../../engine/model3d/boxSelect";
+import {
+  MAX_LOOP_CUTS,
+  applyEdgeRingCut,
+  findEdgeRing,
+  ringCutSegments,
+  type EdgeRing,
+} from "../../../engine/model3d/loopCut";
+import { pointSegmentDistance } from "../../../engine/model3d/pickSubElements";
+import {
   bevelEdges,
   bevelVertices,
   collectAffectedVertexIndices,
@@ -31,6 +49,8 @@ import {
 import {
   appendTypedChar,
   formatModalHud,
+  meshLocalToWorld,
+  parseTypedNumber,
   MODAL_AXIS_COLORS,
   MODAL_AXIS_VECTORS,
   modalLabel,
@@ -45,6 +65,7 @@ import {
   type ResolvedModalOp,
 } from "../../../engine/model3d/modalTransform";
 import { visibleMesh } from "../../../engine/model3d/editMode";
+import { getEvaluatedMesh } from "../../../engine/model3d/modifiers";
 import { usedVertexSet } from "../../../engine/model3d/meshSelect";
 import {
   clearLastOperation,
@@ -63,8 +84,10 @@ import { useEditorStore } from "../../../store/editorStore";
 import type { ModalBridgeHandlers, ModalRequestKind } from "./modalBridge";
 import type { MaterialTextureInfo } from "./retroMaterials";
 import {
+  CAGE_PICK_FLAG,
   collectSelectedSubObjectPositions,
   objectTransformToNodeTransform,
+  type MeshLookupUserData,
   updateMeshNodeGeometryInPlace,
 } from "./sceneSync";
 
@@ -77,6 +100,8 @@ export interface ModalContext {
   getScene(): THREE.Scene | null;
   getNodeObjects(): Map<string, THREE.Object3D>;
   getTextureInfo(): Map<string, MaterialTextureInfo>;
+  /** Meshes the pointer ray can hit (for loop cut edge hover). */
+  getPickables(): THREE.Mesh[];
   /** Rebuilds the vertex/edge/face selection overlay from engine state. */
   rebuildOverlay(): void;
   requestRender(): void;
@@ -114,6 +139,32 @@ interface ObjectTarget {
   baseWorld: THREE.Matrix4;
 }
 
+/** Edge slide (G G) / vertex slide (Shift+V) state of a grab session. */
+interface SlideState {
+  plan: SlidePlan;
+  /** Vertex slide: the neighbour each vertex currently slides toward. */
+  choice: Map<number, number>;
+  /** Last factor applied (edge slide: -1..1, vertex slide: 0..1). */
+  factor: number;
+}
+
+interface LoopCutSession {
+  beforeSnap: string;
+  nodeId: string;
+  nodeObj: THREE.Object3D;
+  baseMesh: PolyMeshData;
+  phase: "hover" | "slide";
+  cuts: number;
+  /** Digits typed for the cut count (hover) or the slide factor (slide). */
+  typed: string;
+  factor: number;
+  hover: { edge: [number, number]; ring: EdgeRing } | null;
+  /** Slide phase: the chosen edge, its ring, and the pointer's start along the edge. */
+  slide: { edge: [number, number]; ring: EdgeRing; tClick: number } | null;
+  previewLine: THREE.LineSegments | null;
+  pointer: Vec2;
+}
+
 interface ModalSession {
   kind: ModalHudKind;
   beforeSnap: string;
@@ -128,6 +179,7 @@ interface ModalSession {
   snap: boolean;
   edit?: EditTarget;
   scalar?: ScalarTarget;
+  slide?: SlideState;
   objects?: ObjectTarget[];
   axisLine: THREE.Line | null;
 }
@@ -141,6 +193,10 @@ interface BoxSession {
 
 const HUD_BOX = "Box Select — drag a rectangle (Shift adds, Ctrl subtracts), Esc/right-click cancel";
 const MIN_BOX_PX = 3;
+
+function trimFactor(n: number): string {
+  return (Math.round(n * 100) / 100).toString();
+}
 
 function toVec3(v: THREE.Vector3): Vec3 {
   return [v.x, v.y, v.z];
@@ -158,13 +214,14 @@ function toVec3(v: THREE.Vector3): Vec3 {
 export class ModalOperatorController implements ModalBridgeHandlers {
   private session: ModalSession | null = null;
   private box: BoxSession | null = null;
+  private lc: LoopCutSession | null = null;
   private lastClient: Vec2 | null = null;
   private orbitWasEnabled = true;
 
   constructor(private readonly ctx: ModalContext) {}
 
   isActive(): boolean {
-    return this.session !== null || this.box !== null;
+    return this.session !== null || this.box !== null || this.lc !== null;
   }
 
   trackPointer(clientX: number, clientY: number): void {
@@ -174,6 +231,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
   dispose(): void {
     if (this.session) this.cancelSession();
     if (this.box) this.endBox();
+    if (this.lc) this.cancelLoopCut();
   }
 
   // -------------------------------------------------------------------------
@@ -277,6 +335,8 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     if (engine.selectionGranularity === "object") {
       return "Press Tab to enter Edit Mode first";
     }
+    if (kind === "loopcut") return this.beginLoopCut(beforeSnap);
+    if (kind === "slide" || kind === "vslide") return this.beginSlide(kind, beforeSnap);
     if (kind === "extrude") return this.beginExtrude(beforeSnap);
     if (kind === "inset") return this.beginInset(beforeSnap);
     return this.beginBevel(beforeSnap);
@@ -734,6 +794,11 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       return;
     }
 
+    if (s.slide && s.edit) {
+      this.updateSlide(s, s.edit, s.slide);
+      return;
+    }
+
     const op = this.resolveOp(s);
     if (s.edit) {
       const node = engine.getNode(s.edit.nodeId);
@@ -824,7 +889,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       this.removeAxisLine(s.axisLine);
       s.axisLine = null;
     }
-    if (s.scalar) return;
+    if (s.scalar || s.slide) return;
     let dir: Vec3 | null = null;
     let color = 0xf5b041;
     if (s.axis) {
@@ -878,10 +943,14 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     if (e.key === "Shift" || e.key === "Alt") return;
 
     const lower = e.key.toLowerCase();
-    if (!e.ctrlKey && !e.metaKey && !e.altKey && !s.scalar && (lower === "x" || lower === "y" || lower === "z")) {
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && !s.scalar && !s.slide && (lower === "x" || lower === "y" || lower === "z")) {
       s.axis = s.axis === lower ? null : lower;
       this.syncAxisLine();
       this.update();
+      return;
+    }
+    if (lower === "g" && !e.ctrlKey && !e.metaKey && !e.altKey && s.kind === "grab" && s.edit && !e.repeat) {
+      this.switchToSlide(s);
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -922,6 +991,455 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     s.pointer = [e.clientX - rect.left, e.clientY - rect.top];
     s.snap = e.ctrlKey || e.metaKey;
     this.update();
+  };
+
+  // -------------------------------------------------------------------------
+  // Edge slide (G G) and vertex slide (Shift+V)
+  // -------------------------------------------------------------------------
+
+  private localToScreen(space: MeshWorldSpace, p: Vec3): Vec2 | null {
+    const w = meshLocalToWorld(space, p);
+    return this.project(new THREE.Vector3(w[0], w[1], w[2]));
+  }
+
+  private beginSlide(kind: "slide" | "vslide", beforeSnap: string): string | null {
+    const target = this.activeEditableMesh();
+    if (target.error !== null) return target.error;
+    const { node, obj } = target;
+    const verts = this.affectedVertices(node);
+    if (verts.length === 0 || !node.mesh) return "Nothing selected — select the vertices or edge loop to slide";
+    const plan = planSlide(visibleMesh(node), verts, kind === "vslide" ? "vertex" : undefined);
+    if (!plan) return "Nothing to slide along — the selection has no free neighbouring edges";
+    const pivot = this.pivotOfVertices(node, obj, verts);
+    if (!pivot) return "Nothing selected";
+    const session = this.makeSession(plan.mode === "vertex" ? "vslide" : "slide", beforeSnap, pivot, null);
+    session.edit = {
+      nodeId: node.id,
+      nodeObj: obj,
+      baseMesh: clonePolyMeshData(node.mesh),
+      vertexIndices: verts,
+      space: this.meshSpace(obj, node),
+    };
+    session.slide = { plan, choice: new Map(), factor: 0 };
+    this.begin(session);
+    return null;
+  }
+
+  /** G pressed during a grab: restore the pre-grab mesh and continue as an edge / vertex slide. */
+  private switchToSlide(s: ModalSession): void {
+    const edit = s.edit;
+    if (!edit) return;
+    const plan = planSlide(visibleMesh({ id: edit.nodeId, mesh: edit.baseMesh }), edit.vertexIndices);
+    if (!plan) {
+      useEditorStore.getState().setStatusMessage("Nothing to slide along — the selection has no free neighbouring edges");
+      return;
+    }
+    const node = pixelEngine.model3d.getNode(edit.nodeId);
+    if (!node) return;
+    node.mesh = clonePolyMeshData(edit.baseMesh);
+    s.kind = plan.mode === "vertex" ? "vslide" : "slide";
+    s.slide = { plan, choice: new Map(), factor: 0 };
+    s.typed = "";
+    s.axis = null;
+    s.startPointer = s.pointer;
+    this.syncAxisLine();
+    this.update();
+  }
+
+  private updateSlide(s: ModalSession, edit: EditTarget, sl: SlideState): void {
+    const engine = pixelEngine.model3d;
+    const node = engine.getNode(edit.nodeId);
+    if (!node) return;
+    const base = edit.baseMesh;
+    const delta: Vec2 = [s.pointer[0] - s.startPointer[0], s.pointer[1] - s.startPointer[1]];
+    const screen = (vi: number) => this.localToScreen(edit.space, base.vertices[vi]);
+    const typed = parseTypedNumber(s.typed);
+    let moves: SlideMove[] = [];
+    let amount = 0;
+    let factor = 0;
+
+    if (sl.plan.mode === "edge") {
+      const ref = sl.plan.verts[0];
+      const origin = screen(ref.v);
+      const a = ref.a !== null ? screen(ref.a) : null;
+      const b = ref.b !== null ? screen(ref.b) : null;
+      factor = typed ?? (origin ? slideFactorFromMouse(origin, a, b, delta) : 0);
+      if (typed === null && s.snap) factor = Math.round(factor * 10) / 10;
+      factor = Math.max(-1, Math.min(1, factor));
+      ({ moves, amount } = edgeSlideMoves(sl.plan, factor));
+    } else {
+      for (const [v, cands] of sl.plan.candidates) {
+        const origin = screen(v);
+        if (!origin) continue;
+        const pick = pickSlideNeighbor(origin, cands.map(screen), delta);
+        if (pick >= 0) sl.choice.set(v, cands[pick]);
+      }
+      const [refV] = sl.plan.candidates.keys();
+      const refTarget = sl.choice.get(refV);
+      const refOrigin = screen(refV);
+      const refTo = refTarget !== undefined ? screen(refTarget) : null;
+      factor = typed ?? (refOrigin && refTo ? slideFactorFromMouse(refOrigin, refTo, null, delta) : 0);
+      if (typed === null && s.snap) factor = Math.round(factor * 10) / 10;
+      factor = Math.max(0, Math.min(1, factor));
+      amount = factor;
+      moves = [...sl.choice].map(([v, target]) => ({ v, target }));
+    }
+    sl.factor = factor;
+    node.mesh = slideVertices(base, moves, amount);
+    this.refreshGeometry(edit.nodeObj, node);
+    const name = s.kind === "vslide" ? "Vertex Slide" : "Edge Slide";
+    const range = sl.plan.mode === "edge" ? "-1..1" : "0..1";
+    this.ctx.setHud(
+      `${name} · ${s.typed || trimFactor(factor)}${s.snap ? " · snap" : ""} — move the mouse, click/Enter confirm, Esc cancel, type a factor (${range}), Ctrl snap`
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Interactive loop cut (Ctrl+R)
+  // -------------------------------------------------------------------------
+
+  private beginLoopCut(beforeSnap: string): string | null {
+    const target = this.activeEditableMesh();
+    if (target.error !== null) return target.error;
+    const { node, obj } = target;
+    if (!node.mesh) return "Select a mesh node first";
+    this.lc = {
+      beforeSnap,
+      nodeId: node.id,
+      nodeObj: obj,
+      baseMesh: clonePolyMeshData(node.mesh),
+      phase: "hover",
+      cuts: 1,
+      typed: "",
+      factor: 0,
+      hover: null,
+      slide: null,
+      previewLine: null,
+      pointer: this.pointerInHost(),
+    };
+    this.lockInput();
+    window.addEventListener("keydown", this.onLcKeyDown, true);
+    window.addEventListener("keyup", this.onLcKeyUp, true);
+    window.addEventListener("pointerdown", this.onLcPointerDown, true);
+    window.addEventListener("pointermove", this.onLcPointerMove, true);
+    window.addEventListener("wheel", this.onLcWheel, { capture: true, passive: false });
+    window.addEventListener("contextmenu", this.onContextMenu, true);
+    this.updateLoopCutHover();
+    return null;
+  }
+
+  private endLoopCut(): LoopCutSession | null {
+    const lc = this.lc;
+    this.lc = null;
+    window.removeEventListener("keydown", this.onLcKeyDown, true);
+    window.removeEventListener("keyup", this.onLcKeyUp, true);
+    window.removeEventListener("pointerdown", this.onLcPointerDown, true);
+    window.removeEventListener("pointermove", this.onLcPointerMove, true);
+    window.removeEventListener("wheel", this.onLcWheel, true);
+    window.setTimeout(() => window.removeEventListener("contextmenu", this.onContextMenu, true), 300);
+    if (lc?.previewLine) this.removeAxisLine(lc.previewLine);
+    this.unlockInput();
+    this.ctx.setHud(null);
+    this.ctx.requestRender();
+    return lc;
+  }
+
+  cancelLoopCut(): void {
+    const lc = this.endLoopCut();
+    if (lc && lc.phase === "slide") restoreModel3DSnapshot(lc.beforeSnap);
+  }
+
+  private confirmLoopCut(): void {
+    const lc = this.lc;
+    if (!lc) return;
+    const seed = lc.slide?.edge;
+    const { cuts, factor } = lc;
+    this.endLoopCut();
+    if (!seed) return;
+    const changed = commitModel3DUndoStep(lc.beforeSnap, "Loop Cut");
+    if (!changed) {
+      clearLastOperation();
+      return;
+    }
+    recordLastOperation({
+      kind: "loopCut",
+      nodeId: lc.nodeId,
+      params: { cuts, factor: Math.round(factor * 1000) / 1000 },
+      label: "Loop Cut",
+      granularity: "edge",
+      selection: { vertices: [], edges: [[seed[0], seed[1]]], faces: [] },
+    });
+  }
+
+  /** Face under the pointer on the edited node -> its edge nearest the pointer. */
+  private pickLoopCutEdge(lc: LoopCutSession): [number, number] | null {
+    const node = pixelEngine.model3d.getNode(lc.nodeId);
+    const cam = this.ctx.getCamera();
+    const rect = this.hostRect();
+    if (!node || !node.mesh || !cam || !rect) return null;
+    const ndc = new THREE.Vector2(
+      (lc.pointer[0] / rect.width) * 2 - 1,
+      -(lc.pointer[1] / rect.height) * 2 + 1
+    );
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, cam);
+    const hit = rc.intersectObjects(this.ctx.getPickables(), false)[0];
+    const ud = hit?.object.userData as MeshLookupUserData | undefined;
+    if (!hit || !ud || ud.nodeId !== node.id || hit.faceIndex == null || hit.faceIndex < 0) return null;
+    if (!(hit.object.userData?.[CAGE_PICK_FLAG] || getEvaluatedMesh(node, "viewport") === node.mesh)) return null;
+    if (hit.faceIndex >= ud.triToFaceIndex.length) return null;
+    const faceId = ud.faceIds[ud.triToFaceIndex[hit.faceIndex]];
+    const face = node.mesh.faces.find((f) => f.id === faceId);
+    if (!face) return null;
+    const space = this.meshSpace(lc.nodeObj, node);
+    let best: [number, number] | null = null;
+    let bestD = Infinity;
+    const n = face.verts.length;
+    for (let i = 0; i < n; i++) {
+      const a = face.verts[i];
+      const b = face.verts[(i + 1) % n];
+      const pa = this.localToScreen(space, node.mesh.vertices[a]);
+      const pb = this.localToScreen(space, node.mesh.vertices[b]);
+      if (!pa || !pb) continue;
+      const d = pointSegmentDistance(lc.pointer[0], lc.pointer[1], pa[0], pa[1], pb[0], pb[1]).dist;
+      if (d < bestD) {
+        bestD = d;
+        best = [a, b];
+      }
+    }
+    return best;
+  }
+
+  private updateLoopCutHover(): void {
+    const lc = this.lc;
+    if (!lc || lc.phase !== "hover") return;
+    const node = pixelEngine.model3d.getNode(lc.nodeId);
+    if (!node?.mesh) return;
+    const edge = this.pickLoopCutEdge(lc);
+    const prev = lc.hover?.edge;
+    if (!edge) {
+      lc.hover = null;
+    } else if (!prev || edgeKey(prev[0], prev[1]) !== edgeKey(edge[0], edge[1])) {
+      const ring = findEdgeRing(visibleMesh(node), [edge]);
+      lc.hover = ring.quads.length > 0 ? { edge, ring } : null;
+    }
+    this.syncLoopCutPreview();
+  }
+
+  private syncLoopCutPreview(): void {
+    const lc = this.lc;
+    const scene = this.ctx.getScene();
+    const node = lc ? pixelEngine.model3d.getNode(lc.nodeId) : undefined;
+    if (!lc || !scene || !node?.mesh) return;
+    if (lc.previewLine) {
+      this.removeAxisLine(lc.previewLine);
+      lc.previewLine = null;
+    }
+    if (lc.phase === "hover" && lc.hover) {
+      const space = this.meshSpace(lc.nodeObj, node);
+      const pts: THREE.Vector3[] = [];
+      for (const [a, b] of ringCutSegments(node.mesh, lc.hover.ring, lc.cuts, 0)) {
+        const wa = meshLocalToWorld(space, a);
+        const wb = meshLocalToWorld(space, b);
+        pts.push(new THREE.Vector3(wa[0], wa[1], wa[2]), new THREE.Vector3(wb[0], wb[1], wb[2]));
+      }
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const line = new THREE.LineSegments(
+        geo,
+        new THREE.LineBasicMaterial({ color: 0xffd400, depthTest: false, transparent: true })
+      );
+      line.renderOrder = 31;
+      line.frustumCulled = false;
+      scene.add(line);
+      lc.previewLine = line;
+    }
+    this.updateLoopCutHud();
+    this.ctx.requestRender();
+  }
+
+  private updateLoopCutHud(): void {
+    const lc = this.lc;
+    if (!lc) return;
+    const cutsText = `${lc.cuts} cut${lc.cuts === 1 ? "" : "s"}`;
+    if (lc.phase === "hover") {
+      const where = lc.hover ? "" : " · hover a quad edge";
+      this.ctx.setHud(
+        `Loop Cut · ${lc.typed || cutsText}${where} — click to place, wheel / PageUp / PageDown or type for cut count, Esc cancel`
+      );
+    } else {
+      this.ctx.setHud(
+        `Loop Cut Slide · ${lc.typed || trimFactor(lc.factor)} (${cutsText}) — move the mouse, click/Enter confirm, Esc/right-click keep centered, type a factor (-1..1)`
+      );
+    }
+  }
+
+  private setLoopCutCount(lc: LoopCutSession, cuts: number): void {
+    lc.cuts = Math.max(1, Math.min(MAX_LOOP_CUTS, Math.round(cuts)));
+    lc.typed = "";
+    if (lc.phase === "slide") this.applyLoopCutSlide(lc);
+    else this.syncLoopCutPreview();
+  }
+
+  /** Left click / Enter in the hover phase: perform the cut and start sliding. */
+  private beginLoopCutSlide(lc: LoopCutSession): void {
+    if (!lc.hover) return;
+    const node = pixelEngine.model3d.getNode(lc.nodeId);
+    const cam = this.ctx.getCamera();
+    if (!node?.mesh || !cam) return;
+    const { edge, ring } = lc.hover;
+    const o = ring.orient.get(edgeKey(edge[0], edge[1])) as [number, number];
+    const space = this.meshSpace(lc.nodeObj, node);
+    const sa = this.localToScreen(space, node.mesh.vertices[o[0]]);
+    const sb = this.localToScreen(space, node.mesh.vertices[o[1]]);
+    let tClick = 0.5;
+    if (sa && sb) {
+      const dx = sb[0] - sa[0];
+      const dy = sb[1] - sa[1];
+      const len2 = dx * dx + dy * dy;
+      if (len2 > 1) {
+        tClick = ((lc.pointer[0] - sa[0]) * dx + (lc.pointer[1] - sa[1]) * dy) / len2;
+      }
+    }
+    lc.phase = "slide";
+    lc.slide = { edge, ring, tClick: Math.max(0.1, Math.min(0.9, tClick)) };
+    lc.typed = "";
+    lc.factor = 0;
+    lc.hover = null;
+    this.applyLoopCutSlide(lc);
+  }
+
+  private applyLoopCutSlide(lc: LoopCutSession): void {
+    const sl = lc.slide;
+    const engine = pixelEngine.model3d;
+    const node = engine.getNode(lc.nodeId);
+    if (!sl || !node) return;
+    const res = applyEdgeRingCut(lc.baseMesh, sl.ring, lc.cuts, lc.factor);
+    node.mesh = res.mesh;
+    engine.setSelectionGranularity("edge");
+    engine.selectedVertices[lc.nodeId] = [];
+    engine.selectedFaces[lc.nodeId] = [];
+    engine.selectedEdges[lc.nodeId] = res.newEdges;
+    this.syncLoopCutPreview();
+    this.refreshGeometry(lc.nodeObj, node);
+  }
+
+  private slideFactorAtPointer(lc: LoopCutSession): number {
+    const sl = lc.slide;
+    const node = pixelEngine.model3d.getNode(lc.nodeId);
+    if (!sl || !node) return 0;
+    const o = sl.ring.orient.get(edgeKey(sl.edge[0], sl.edge[1])) as [number, number];
+    const space = this.meshSpace(lc.nodeObj, node);
+    const sa = this.localToScreen(space, lc.baseMesh.vertices[o[0]]);
+    const sb = this.localToScreen(space, lc.baseMesh.vertices[o[1]]);
+    if (!sa || !sb) return 0;
+    const dx = sb[0] - sa[0];
+    const dy = sb[1] - sa[1];
+    const len2 = dx * dx + dy * dy;
+    if (len2 < 16) return 0;
+    const tm = ((lc.pointer[0] - sa[0]) * dx + (lc.pointer[1] - sa[1]) * dy) / len2;
+    const f = tm >= sl.tClick ? (tm - sl.tClick) / (1 - sl.tClick) : (tm - sl.tClick) / sl.tClick;
+    return Math.max(-1, Math.min(1, f));
+  }
+
+  /** Esc / right click in the slide phase: Blender leaves the new loop centered. */
+  private centerAndConfirmLoopCut(lc: LoopCutSession): void {
+    lc.factor = 0;
+    this.applyLoopCutSlide(lc);
+    this.confirmLoopCut();
+  }
+
+  private readonly onLcKeyDown = (e: KeyboardEvent) => {
+    const lc = this.lc;
+    if (!lc) return;
+    if (/^F\d+$/.test(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+
+    if (e.key === "Escape") {
+      if (lc.phase === "slide") this.centerAndConfirmLoopCut(lc);
+      else this.cancelLoopCut();
+      return;
+    }
+    if (e.key === "Enter") {
+      if (lc.phase === "slide") this.confirmLoopCut();
+      else this.beginLoopCutSlide(lc);
+      return;
+    }
+    if (e.key === "PageUp" || e.key === "ArrowUp") {
+      this.setLoopCutCount(lc, lc.cuts + 1);
+      return;
+    }
+    if (e.key === "PageDown" || e.key === "ArrowDown") {
+      this.setLoopCutCount(lc, lc.cuts - 1);
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (lc.phase === "hover") {
+      // Digits (and Backspace) type the number of cuts.
+      if (e.key === "Backspace" || (e.key.length === 1 && e.key >= "0" && e.key <= "9")) {
+        const next = appendTypedChar(lc.typed, e.key);
+        if (next === null) return;
+        lc.typed = next.slice(0, 2);
+        const n = parseInt(lc.typed, 10);
+        if (Number.isFinite(n) && n > 0) lc.cuts = Math.min(MAX_LOOP_CUTS, n);
+        this.syncLoopCutPreview();
+      }
+      return;
+    }
+    const next = appendTypedChar(lc.typed, e.key);
+    if (next === null) return;
+    lc.typed = next;
+    const v = parseTypedNumber(next);
+    lc.factor = v === null ? 0 : Math.max(-1, Math.min(1, v));
+    this.applyLoopCutSlide(lc);
+  };
+
+  private readonly onLcKeyUp = (e: KeyboardEvent) => {
+    if (!this.lc) return;
+    if (/^F\d+$/.test(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  private readonly onLcPointerDown = (e: PointerEvent) => {
+    const lc = this.lc;
+    if (!lc) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (e.button === 0) {
+      if (lc.phase === "slide") this.confirmLoopCut();
+      else this.beginLoopCutSlide(lc);
+    } else if (e.button === 2) {
+      if (lc.phase === "slide") this.centerAndConfirmLoopCut(lc);
+      else this.cancelLoopCut();
+    }
+  };
+
+  private readonly onLcPointerMove = (e: PointerEvent) => {
+    const lc = this.lc;
+    const rect = this.hostRect();
+    if (!lc || !rect) return;
+    this.lastClient = [e.clientX, e.clientY];
+    lc.pointer = [e.clientX - rect.left, e.clientY - rect.top];
+    if (lc.phase === "hover") {
+      this.updateLoopCutHover();
+    } else if (!lc.typed) {
+      lc.factor = this.slideFactorAtPointer(lc);
+      if (e.ctrlKey || e.metaKey) lc.factor = Math.round(lc.factor * 10) / 10;
+      this.applyLoopCutSlide(lc);
+    }
+  };
+
+  private readonly onLcWheel = (e: WheelEvent) => {
+    const lc = this.lc;
+    if (!lc) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (e.deltaY === 0) return;
+    this.setLoopCutCount(lc, lc.cuts + (e.deltaY < 0 ? 1 : -1));
   };
 
   // -------------------------------------------------------------------------
