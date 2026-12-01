@@ -355,7 +355,7 @@ export function transformMeshVerticesByOp(
 // HUD text
 // ---------------------------------------------------------------------------
 
-export type ModalHudKind = ModalTransformKind | "inset" | "bevel" | "extrude";
+export type ModalHudKind = ModalTransformKind | "inset" | "bevel" | "extrude" | "slide" | "vslide";
 
 const HUD_LABELS: Record<ModalHudKind, string> = {
   grab: "Grab",
@@ -364,6 +364,8 @@ const HUD_LABELS: Record<ModalHudKind, string> = {
   inset: "Inset",
   bevel: "Bevel",
   extrude: "Extrude",
+  slide: "Edge Slide",
+  vslide: "Vertex Slide",
 };
 
 function trimNumber(n: number, digits: number): string {

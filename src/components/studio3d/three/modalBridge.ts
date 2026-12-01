@@ -14,7 +14,10 @@ export type ModalRequestKind =
   | "scale"
   | "inset"
   | "bevel"
-  | "extrude";
+  | "extrude"
+  | "loopcut"
+  | "slide"
+  | "vslide";
 
 export interface ModalBridgeHandlers {
   startModal(kind: ModalRequestKind): string | null;

@@ -1389,6 +1389,7 @@ export function ThreeViewport() {
       getScene: () => sceneRef.current,
       getNodeObjects: () => nodeObjectByIdRef.current,
       getTextureInfo: () => textureSizeByMatRef.current,
+      getPickables: () => pickableMeshesRef.current,
       rebuildOverlay: rebuildSubObjectOverlay,
       requestRender: () => requestRenderRef.current(),
       setHud: setModalHud,

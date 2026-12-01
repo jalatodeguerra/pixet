@@ -136,7 +136,7 @@ function toHexByte(n: number): string {
   return clamped.toString(16).padStart(2, "0");
 }
 
-function lerpColor(a: string, b: string, t: number): string {
+export function lerpColor(a: string, b: string, t: number): string {
   const hexRe = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
   const ma = hexRe.exec(a.trim());
   const mb = hexRe.exec(b.trim());

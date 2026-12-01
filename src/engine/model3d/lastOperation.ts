@@ -1,6 +1,7 @@
 import { performUndo } from "../document/historyActions.ts";
 import { pixelEngine } from "../document/PixelEngine.ts";
 import { clonePolyMeshData } from "./Model3DEngine.ts";
+import { applyEdgeRingCut, findEdgeRing, MAX_LOOP_CUTS } from "./loopCut.ts";
 import { bevelEdges, bevelVertices, extrudeFaces, insetFaces } from "./meshOps.ts";
 import { mutateModel3D } from "./model3dActions.ts";
 import type { ElementSelection } from "./meshSelect.ts";
@@ -12,13 +13,18 @@ import type { PolyMeshData, SelectionGranularity } from "./types.ts";
  * operator and re-runs it from the pre-op state with the new numbers.
  */
 
-export type LastOpKind = "extrude" | "inset" | "bevel";
+export type LastOpKind = "extrude" | "inset" | "bevel" | "loopCut";
 
 export interface LastOpField {
   key: string;
   label: string;
   step: number;
   min?: number;
+  max?: number;
+  /** Rounded to a whole number when re-run. */
+  integer?: boolean;
+  /** Unit shown after the label; defaults to "px", "" hides it. */
+  unit?: string;
 }
 
 export const LAST_OP_FIELDS: Record<LastOpKind, LastOpField[]> = {
@@ -28,12 +34,17 @@ export const LAST_OP_FIELDS: Record<LastOpKind, LastOpField[]> = {
     { key: "depth", label: "Depth", step: 0.25 },
   ],
   bevel: [{ key: "width", label: "Width", step: 0.25, min: 0.05 }],
+  loopCut: [
+    { key: "cuts", label: "Number of Cuts", step: 1, min: 1, max: MAX_LOOP_CUTS, integer: true, unit: "" },
+    { key: "factor", label: "Factor", step: 0.05, min: -1, max: 1, unit: "" },
+  ],
 };
 
 export const LAST_OP_TITLES: Record<LastOpKind, string> = {
   extrude: "Extrude",
   inset: "Inset",
   bevel: "Bevel",
+  loopCut: "Loop Cut",
 };
 
 export type LastOpParams = Record<string, number>;
@@ -67,6 +78,14 @@ export function applyLastOperation(
       granularity: "face",
       selection: { ...none, faces: res.innerFaceIds.length > 0 ? res.innerFaceIds : [...sel.faces] },
     };
+  }
+  if (kind === "loopCut") {
+    const seed = sel.edges[0];
+    if (!seed) return null;
+    const ring = findEdgeRing(mesh, [seed]);
+    const res = applyEdgeRingCut(mesh, ring, params.cuts ?? 1, params.factor ?? 0);
+    if (res.cutFaceCount === 0) return null;
+    return { mesh: res.mesh, granularity: "edge", selection: { ...none, edges: res.newEdges } };
   }
   const width = params.width ?? 0;
   if (granularity === "edge" && sel.edges.length > 0) {

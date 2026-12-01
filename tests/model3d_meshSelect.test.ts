@@ -194,5 +194,23 @@ test("applyLastOperation re-runs extrude / inset / bevel with new parameters", (
   const bev = applyLastOperation("bevel", mesh, "edge", { vertices: [], edges: [[5, 6]], faces: [] }, { width: 0.2 });
   assert.equal(applyLastOperation("bevel", mesh, "face", sel, { width: 0.2 }), null);
   assert.ok(bev === null || bev.granularity === "face");
-  assert.deepEqual(Object.keys(LAST_OP_FIELDS).sort(), ["bevel", "extrude", "inset"]);
+  assert.deepEqual(Object.keys(LAST_OP_FIELDS).sort(), ["bevel", "extrude", "inset", "loopCut"]);
+});
+
+test("applyLastOperation re-runs a loop cut with new cuts and factor", () => {
+  const mesh: PolyMeshData = {
+    vertices: [[0, 0, 0], [10, 0, 0], [20, 0, 0], [0, 10, 0], [10, 10, 0], [20, 10, 0]],
+    faces: [
+      { id: "a", verts: [0, 1, 4, 3], uvs: [[0, 0], [1, 0], [1, 1], [0, 1]], materialId: "m" },
+      { id: "b", verts: [1, 2, 5, 4], uvs: [[1, 0], [2, 0], [2, 1], [1, 1]], materialId: "m" },
+    ],
+  };
+  const sel = { vertices: [], edges: [[1, 4] as [number, number]], faces: [] };
+  const res = applyLastOperation("loopCut", mesh, "edge", sel, { cuts: 3, factor: 0 });
+  assert.ok(res);
+  assert.equal(res.mesh.faces.length, 2 + 2 * 3);
+  assert.equal(res.selection.edges.length, 6);
+  const slid = applyLastOperation("loopCut", mesh, "edge", sel, { cuts: 1, factor: 0.5 });
+  assert.ok(slid);
+  assert.equal(applyLastOperation("loopCut", mesh, "edge", { vertices: [], edges: [], faces: [] }, { cuts: 1 }), null);
 });
