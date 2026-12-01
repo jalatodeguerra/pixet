@@ -104,6 +104,8 @@ import { PropSection, PropertiesTabStrip } from "./PropertiesEditor";
 import { ModifierPanel } from "./ModifierPanel";
 import { SpriteObjectPanel } from "./SpriteObjectPanel";
 import { addSpriteFromDraw } from "./spriteObjects";
+import { startModelModal } from "./modelOperators";
+import { spinSelected, subdivideSmoothSelected } from "../../engine/model3d/editMode";
 import { OutlinerSplitter } from "./OutlinerSplitter";
 import { ColorPalettePanel } from "../draw/ColorPalettePanel";
 import { downloadExportedModelAction, type ExportScalePreset } from "./three/modelExporter";
@@ -1233,7 +1235,7 @@ export function Model3DSidebar() {
           <span className="mode-hint">
             {engine.selectionGranularity === "object"
               ? "Object Mode — Tab enters Edit Mode. G / R / S grab, rotate, scale; B box select; Shift+D duplicate; Ctrl+J join; F3 search."
-              : "Edit Mode — 1/2/3 vertex/edge/face · G/R/S transform · E extrude · I inset · Ctrl+B bevel · Ctrl+R interactive loop cut (wheel = cuts) · G G / Shift+V edge / vertex slide · M merge · F fill · P separate · Shift+D duplicate · H hide (Shift+H unselected, Alt+H reveal) · L / Ctrl+L select linked · Ctrl+Numpad +/- grow/shrink · Ctrl+click path · A all · X delete · F3 search · Tab exits."}
+              : "Edit Mode — 1/2/3 vertex/edge/face · G/R/S transform · E extrude · I inset · Ctrl+B bevel · Ctrl+R interactive loop cut (wheel = cuts) · K knife · G G / Shift+V edge / vertex slide · M merge · F fill · P separate · Shift+D duplicate · H hide (Shift+H unselected, Alt+H reveal) · L / Ctrl+L select linked · Ctrl+Numpad +/- grow/shrink · Ctrl+click path · A all · X delete · F3 search (Spin, Subdivide Smooth) · Tab exits."}
           </span>
 </PropSection>)}
 {activeTab === "data" && studio3d.subMode === "model" && (
@@ -1357,6 +1359,36 @@ export function Model3DSidebar() {
                       Cut {axis === "both" ? "Both" : axis.toUpperCase()}
                     </button>
                   ))}
+                </div>
+              </div>
+
+              <div className="m3d-field-label">
+                <span>Cut / Revolve / Round</span>
+                <div className="m3d-btn-grid-3">
+                  <button
+                    type="button"
+                    className="m3d-btn-compact"
+                    title="Knife (K): click points on the surface to cut faces along a path. Enter confirms, Esc cancels, C = 45 degree steps, Ctrl = no snapping"
+                    onClick={() => startModelModal("knife")}
+                  >
+                    Knife
+                  </button>
+                  <button
+                    type="button"
+                    className="m3d-btn-compact"
+                    title="Spin (F3): revolve the selected edges or profile around the node's Y axis; steps, angle and axis stay editable in Last Operation"
+                    onClick={spinSelected}
+                  >
+                    Spin
+                  </button>
+                  <button
+                    type="button"
+                    className="m3d-btn-compact"
+                    title="Subdivide Smooth (F3): Catmull-Clark subdivision of the selected faces"
+                    onClick={subdivideSmoothSelected}
+                  >
+                    Smooth
+                  </button>
                 </div>
               </div>
 

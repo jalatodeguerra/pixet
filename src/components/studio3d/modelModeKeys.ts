@@ -64,7 +64,11 @@ function start(kind: ModalRequestKind): void {
  *                 during G / R / S: wheel or PageUp/PageDown = radius, O toggles, circle shows the radius
  *   Shift+Tab     snapping on / off (header magnet + target: Increment, Vertex, Edge, Face,
  *                 Edge Center; With: Closest, Center, Active); Ctrl held in a modal inverts it
- *   F3            operator search (Edit / Object Mode operators, Enter runs)
+ *   K             knife (Edit Mode): click points on the surface (they snap to vertices and edge
+ *                 midpoints within 10 px; Ctrl disables snapping), C = 45 degree angle constraint,
+ *                 Z = cut through hidden faces, Backspace removes the last point,
+ *                 Enter / Space confirm, Esc / right-click cancel
+ *   F3            operator search (also: Spin, Subdivide Smooth) (Edit / Object Mode operators, Enter runs)
  *
  * Mouse (Edit Mode): click selects, Shift+click toggles, Ctrl+click selects the shortest
  * path from the active element, Alt+click on an edge selects its loop.
@@ -239,6 +243,10 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
     case "i":
       e.preventDefault();
       if (!e.repeat) start("inset");
+      return true;
+    case "k":
+      e.preventDefault();
+      if (!e.repeat) start("knife");
       return true;
     case "o":
       e.preventDefault();

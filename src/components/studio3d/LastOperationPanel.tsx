@@ -11,7 +11,7 @@ import { useEditorStore } from "../../store/editorStore";
 
 /**
  * Blender-style "Adjust Last Operation" panel (bottom-left of the viewport).
- * Shown after a confirmed extrude / inset / bevel / loop cut; editing a value undoes the
+ * Shown after a confirmed extrude / inset / bevel / loop cut / spin; editing a value undoes the
  * operator and re-runs it from the pre-op state.
  */
 export function LastOperationPanel() {
@@ -37,6 +37,21 @@ export function LastOperationPanel() {
           {fields.map((f) => (
             <label key={f.key} className="m3d-lastop-row">
               <span>{f.unit === "" ? f.label : `${f.label} (${f.unit ?? "px"})`}</span>
+              {f.options ? (
+                <select
+                  className="m3d-select"
+                  value={Math.round(op.params[f.key] ?? 0)}
+                  title="Re-runs the operator"
+                  onKeyDown={(e) => e.stopPropagation()}
+                  onChange={(e) => rerunLastOperation({ [f.key]: Number(e.target.value) })}
+                >
+                  {f.options.map((label, i) => (
+                    <option key={label} value={i}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
               <input
                 key={`${op.kind}-${f.key}-${op.params[f.key] ?? 0}`}
                 type="number"
@@ -59,6 +74,7 @@ export function LastOperationPanel() {
                   if (next !== (op.params[f.key] ?? 0)) rerunLastOperation({ [f.key]: next });
                 }}
               />
+              )}
             </label>
           ))}
         </div>

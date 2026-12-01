@@ -48,10 +48,12 @@ import {
   type EdgeRing,
 } from "../../../engine/model3d/loopCut";
 import { pointSegmentDistance } from "../../../engine/model3d/pickSubElements";
+import { knifeCut, type KnifeResult, type KnifeSegment } from "../../../engine/model3d/knife";
 import {
   bevelEdges,
   bevelVertices,
   collectAffectedVertexIndices,
+  computeFaceCentroid,
   computeFaceNormal,
   computeVerticesCentroid,
   extrudeFaces,
@@ -65,6 +67,7 @@ import {
   appendTypedChar,
   formatModalHud,
   meshLocalToWorld,
+  meshWorldToLocal,
   parseTypedNumber,
   MODAL_AXIS_COLORS,
   MODAL_AXIS_VECTORS,
@@ -186,6 +189,34 @@ interface LoopCutSession {
   pointer: Vec2;
 }
 
+interface KnifePoint {
+  local: Vec3;
+  snap: "vert" | "edge" | null;
+}
+
+interface KnifeSession {
+  beforeSnap: string;
+  nodeId: string;
+  nodeObj: THREE.Object3D;
+  baseMesh: PolyMeshData;
+  points: KnifePoint[];
+  hover: KnifePoint | null;
+  pointer: Vec2;
+  /** Ctrl held: snapping off. */
+  noSnap: boolean;
+  /** C: segments are constrained to 45 degree steps on screen. */
+  angle: boolean;
+  /** Z: cut through faces that face away from the camera too. */
+  cutThrough: boolean;
+  faceIndexById: Map<string, number>;
+  vertFaces: Map<number, number[]>;
+  group: THREE.Group | null;
+  lastCut: KnifeResult | null;
+}
+
+/** Pixels within which a knife point snaps to a vertex or an edge midpoint. */
+const KNIFE_SNAP_PX = 10;
+
 interface ModalSession {
   kind: ModalHudKind;
   beforeSnap: string;
@@ -245,13 +276,14 @@ export class ModalOperatorController implements ModalBridgeHandlers {
   private session: ModalSession | null = null;
   private box: BoxSession | null = null;
   private lc: LoopCutSession | null = null;
+  private knife: KnifeSession | null = null;
   private lastClient: Vec2 | null = null;
   private orbitWasEnabled = true;
 
   constructor(private readonly ctx: ModalContext) {}
 
   isActive(): boolean {
-    return this.session !== null || this.box !== null || this.lc !== null;
+    return this.session !== null || this.box !== null || this.lc !== null || this.knife !== null;
   }
 
   trackPointer(clientX: number, clientY: number): void {
@@ -262,6 +294,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     if (this.session) this.cancelSession();
     if (this.box) this.endBox();
     if (this.lc) this.cancelLoopCut();
+    if (this.knife) this.cancelKnife();
   }
 
   // -------------------------------------------------------------------------
@@ -366,6 +399,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       return "Press Tab to enter Edit Mode first";
     }
     if (kind === "loopcut") return this.beginLoopCut(beforeSnap);
+    if (kind === "knife") return this.beginKnife(beforeSnap);
     if (kind === "slide" || kind === "vslide") return this.beginSlide(kind, beforeSnap);
     if (kind === "extrude") return this.beginExtrude(beforeSnap);
     if (kind === "inset") return this.beginInset(beforeSnap);
@@ -1682,6 +1716,436 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     e.stopImmediatePropagation();
     if (e.deltaY === 0) return;
     this.setLoopCutCount(lc, lc.cuts + (e.deltaY < 0 ? 1 : -1));
+  };
+
+  // -------------------------------------------------------------------------
+  // Knife (K)
+  // -------------------------------------------------------------------------
+
+  private beginKnife(beforeSnap: string): string | null {
+    const target = this.activeEditableMesh();
+    if (target.error !== null) return target.error;
+    const { node, obj } = target;
+    if (!node.mesh) return "Select a mesh node first";
+    const faceIndexById = new Map<string, number>();
+    const vertFaces = new Map<number, number[]>();
+    node.mesh.faces.forEach((f, fi) => {
+      faceIndexById.set(f.id, fi);
+      for (const v of f.verts) {
+        const l = vertFaces.get(v);
+        if (l) l.push(fi);
+        else vertFaces.set(v, [fi]);
+      }
+    });
+    this.knife = {
+      beforeSnap,
+      nodeId: node.id,
+      nodeObj: obj,
+      baseMesh: clonePolyMeshData(node.mesh),
+      points: [],
+      hover: null,
+      pointer: this.pointerInHost(),
+      noSnap: false,
+      angle: false,
+      cutThrough: false,
+      faceIndexById,
+      vertFaces,
+      group: null,
+      lastCut: null,
+    };
+    this.lockInput();
+    window.addEventListener("keydown", this.onKnifeKeyDown, true);
+    window.addEventListener("keyup", this.onKnifeKeyUp, true);
+    window.addEventListener("pointerdown", this.onKnifePointerDown, true);
+    window.addEventListener("pointermove", this.onKnifePointerMove, true);
+    window.addEventListener("wheel", this.onKnifeWheel, { capture: true, passive: false });
+    window.addEventListener("contextmenu", this.onContextMenu, true);
+    this.updateKnife();
+    return null;
+  }
+
+  private endKnife(): KnifeSession | null {
+    const k = this.knife;
+    this.knife = null;
+    window.removeEventListener("keydown", this.onKnifeKeyDown, true);
+    window.removeEventListener("keyup", this.onKnifeKeyUp, true);
+    window.removeEventListener("pointerdown", this.onKnifePointerDown, true);
+    window.removeEventListener("pointermove", this.onKnifePointerMove, true);
+    window.removeEventListener("wheel", this.onKnifeWheel, true);
+    window.setTimeout(() => window.removeEventListener("contextmenu", this.onContextMenu, true), 300);
+    if (k?.group) this.disposeGroup(k.group);
+    this.unlockInput();
+    this.ctx.setHud(null);
+    this.ctx.requestRender();
+    return k;
+  }
+
+  cancelKnife(): void {
+    this.endKnife();
+  }
+
+  private disposeGroup(g: THREE.Group): void {
+    g.parent?.remove(g);
+    g.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose?.();
+      const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+      else mat?.dispose?.();
+    });
+  }
+
+  /** Pointer after the C (45 degree) constraint relative to the last placed point. */
+  private knifeEffectivePointer(k: KnifeSession, space: MeshWorldSpace): Vec2 {
+    const last = k.points[k.points.length - 1];
+    if (!k.angle || !last) return k.pointer;
+    const s = this.localToScreen(space, last.local);
+    if (!s) return k.pointer;
+    const dx = k.pointer[0] - s[0];
+    const dy = k.pointer[1] - s[1];
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1) return k.pointer;
+    const step = Math.PI / 4;
+    const a = Math.round(Math.atan2(dy, dx) / step) * step;
+    return [s[0] + Math.cos(a) * dist, s[1] + Math.sin(a) * dist];
+  }
+
+  /** Surface point under `pointer` on the edited mesh, snapped to nearby vertices / edge midpoints. */
+  private pickKnifePoint(k: KnifeSession, pointer: Vec2, snap: boolean): KnifePoint | null {
+    const node = pixelEngine.model3d.getNode(k.nodeId);
+    const cam = this.ctx.getCamera();
+    const rect = this.hostRect();
+    if (!node?.mesh || !cam || !rect) return null;
+    const rc = new THREE.Raycaster();
+    const cast = (p: Vec2) => {
+      rc.setFromCamera(new THREE.Vector2((p[0] / rect.width) * 2 - 1, -(p[1] / rect.height) * 2 + 1), cam);
+      const h = rc.intersectObjects(this.ctx.getPickables(), false)[0];
+      const ud = h?.object.userData as MeshLookupUserData | undefined;
+      if (!h || !ud || ud.nodeId !== node.id || h.faceIndex == null || h.faceIndex < 0) return null;
+      if (!(h.object.userData?.[CAGE_PICK_FLAG] || getEvaluatedMesh(node, "viewport") === node.mesh)) return null;
+      if (h.faceIndex >= ud.triToFaceIndex.length) return null;
+      const id = ud.faceIds[ud.triToFaceIndex[h.faceIndex]];
+      const index = k.faceIndexById.get(id);
+      return index === undefined ? null : { hit: h, fi: index };
+    };
+    let found0 = cast(pointer);
+    // On a silhouette edge the ray can slip past the mesh: look a few pixels around for a face to snap against.
+    if (!found0 && snap) {
+      for (const r of [4, 8]) {
+        for (let a = 0; a < 8 && !found0; a++) {
+          const ang = (a * Math.PI) / 4;
+          found0 = cast([pointer[0] + Math.cos(ang) * r, pointer[1] + Math.sin(ang) * r]);
+        }
+        if (found0) break;
+      }
+    }
+    if (!found0) return null;
+    const { hit, fi } = found0;
+    const space = this.meshSpace(k.nodeObj, node);
+    const local = meshWorldToLocal(space, [hit.point.x, hit.point.y, hit.point.z]);
+    const mesh = k.baseMesh;
+    if (!snap) return { local, snap: null };
+
+    // Snap candidates: the hit face and the faces around its corners.
+    const faceSet = new Set<number>([fi]);
+    for (const v of mesh.faces[fi].verts) for (const o of k.vertFaces.get(v) ?? []) faceSet.add(o);
+    let best: { d: number; p: Vec3; kind: "vert" | "edge" } | null = null;
+    const consider = (p: Vec3, kind: "vert" | "edge") => {
+      const sp = this.localToScreen(space, p);
+      if (!sp) return;
+      const d = Math.hypot(sp[0] - pointer[0], sp[1] - pointer[1]) - (kind === "vert" ? 3 : 0);
+      if (d <= KNIFE_SNAP_PX && (!best || d < best.d)) best = { d, p, kind };
+    };
+    const seenEdges = new Set<string>();
+    for (const o of faceSet) {
+      const f = mesh.faces[o];
+      const n = f.verts.length;
+      for (let i = 0; i < n; i++) {
+        const a = f.verts[i];
+        const b = f.verts[(i + 1) % n];
+        consider(mesh.vertices[a], "vert");
+        const ek = edgeKey(a, b);
+        if (seenEdges.has(ek)) continue;
+        seenEdges.add(ek);
+        const pa = mesh.vertices[a];
+        const pb = mesh.vertices[b];
+        consider([(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2], "edge");
+      }
+    }
+    const found = best as { p: Vec3; kind: "vert" | "edge" } | null;
+    return found ? { local: [found.p[0], found.p[1], found.p[2]], snap: found.kind } : { local, snap: null };
+  }
+
+  /** Cut plane (through the camera) and screen parametrisation for the path segment a -> b. */
+  private knifeSegment(space: MeshWorldSpace, a: Vec3, b: Vec3): KnifeSegment | null {
+    const cam = this.ctx.getCamera();
+    const rect = this.hostRect();
+    const sa = this.localToScreen(space, a);
+    const sb = this.localToScreen(space, b);
+    if (!cam || !rect || !sa || !sb) return null;
+    const dx = sb[0] - sa[0];
+    const dy = sb[1] - sa[1];
+    const len2 = dx * dx + dy * dy;
+    if (len2 < 1) return null;
+    const rc = new THREE.Raycaster();
+    const ray = (s: Vec2) => {
+      rc.setFromCamera(new THREE.Vector2((s[0] / rect.width) * 2 - 1, -(s[1] / rect.height) * 2 + 1), cam);
+      return { o: rc.ray.origin.clone(), d: rc.ray.direction.clone() };
+    };
+    const ra = ray(sa);
+    const rb = ray(sb);
+    const ortho = cam instanceof THREE.OrthographicCamera;
+    const w0 = ra.o;
+    const w1 = ra.o.clone().add(ra.d);
+    const w2 = ortho ? rb.o : rb.o.clone().add(rb.d);
+    const l0 = meshWorldToLocal(space, [w0.x, w0.y, w0.z]);
+    const l1 = meshWorldToLocal(space, [w1.x, w1.y, w1.z]);
+    const l2 = meshWorldToLocal(space, [w2.x, w2.y, w2.z]);
+    const u: Vec3 = [l1[0] - l0[0], l1[1] - l0[1], l1[2] - l0[2]];
+    const v: Vec3 = [l2[0] - l0[0], l2[1] - l0[1], l2[2] - l0[2]];
+    const normal: Vec3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    return {
+      a,
+      b,
+      origin: l0,
+      normal,
+      param: (p) => {
+        const s = this.localToScreen(space, p);
+        if (!s) return -1e9;
+        return ((s[0] - sa[0]) * dx + (s[1] - sa[1]) * dy) / len2;
+      },
+    };
+  }
+
+  /** Faces the knife may cut: those facing the camera (all visible faces with cut-through). */
+  private knifeAllowedFaces(k: KnifeSession, space: MeshWorldSpace): Set<string> {
+    const node = pixelEngine.model3d.getNode(k.nodeId);
+    const out = new Set<string>();
+    const cam = this.ctx.getCamera();
+    if (!node || !cam) return out;
+    const vis = visibleMesh({ ...node, mesh: k.baseMesh } as ModelNode);
+    if (k.cutThrough) {
+      for (const f of vis.faces) out.add(f.id);
+      return out;
+    }
+    const ortho = cam instanceof THREE.OrthographicCamera;
+    const eye = meshWorldToLocal(space, [cam.position.x, cam.position.y, cam.position.z]);
+    let viewDir: Vec3 = [0, 0, -1];
+    if (ortho) {
+      const d = new THREE.Vector3();
+      cam.getWorldDirection(d);
+      const p0 = meshWorldToLocal(space, [0, 0, 0]);
+      const p1 = meshWorldToLocal(space, [d.x, d.y, d.z]);
+      viewDir = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+    }
+    for (const f of vis.faces) {
+      const n = computeFaceNormal(vis.vertices, f);
+      const c = computeFaceCentroid(vis.vertices, f);
+      const toEye: Vec3 = ortho
+        ? [-viewDir[0], -viewDir[1], -viewDir[2]]
+        : [eye[0] - c[0], eye[1] - c[1], eye[2] - c[2]];
+      if (n[0] * toEye[0] + n[1] * toEye[1] + n[2] * toEye[2] > 0) out.add(f.id);
+    }
+    return out;
+  }
+
+  private computeKnifeCut(k: KnifeSession, withHover: boolean): KnifeResult | null {
+    const node = pixelEngine.model3d.getNode(k.nodeId);
+    if (!node) return null;
+    const pts = k.points.map((p) => p.local);
+    if (withHover && k.hover) pts.push(k.hover.local);
+    if (pts.length < 2) return null;
+    const space = this.meshSpace(k.nodeObj, node);
+    const segments: KnifeSegment[] = [];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const seg = this.knifeSegment(space, pts[i], pts[i + 1]);
+      if (seg) segments.push(seg);
+    }
+    if (segments.length === 0) return null;
+    return knifeCut(k.baseMesh, segments, { allowedFaces: this.knifeAllowedFaces(k, space) });
+  }
+
+  private updateKnife(): void {
+    const k = this.knife;
+    const scene = this.ctx.getScene();
+    const node = k ? pixelEngine.model3d.getNode(k.nodeId) : undefined;
+    if (!k || !scene || !node) return;
+    const space = this.meshSpace(k.nodeObj, node);
+    const pointer = this.knifeEffectivePointer(k, space);
+    k.hover = this.pickKnifePoint(k, pointer, !k.noSnap && !k.angle);
+    k.lastCut = this.computeKnifeCut(k, true);
+
+    if (k.group) {
+      this.disposeGroup(k.group);
+      k.group = null;
+    }
+    const group = new THREE.Group();
+    const toW = (p: Vec3) => {
+      const w = meshLocalToWorld(space, p);
+      return new THREE.Vector3(w[0], w[1], w[2]);
+    };
+    const addLine = (pts: THREE.Vector3[], color: number) => {
+      if (pts.length < 2) return;
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true })
+      );
+      line.renderOrder = 32;
+      line.frustumCulled = false;
+      group.add(line);
+    };
+    const addDots = (pts: THREE.Vector3[], color: number, size: number) => {
+      if (pts.length === 0) return;
+      const dots = new THREE.Points(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.PointsMaterial({ color, size, sizeAttenuation: false, depthTest: false, transparent: true })
+      );
+      dots.renderOrder = 33;
+      dots.frustumCulled = false;
+      group.add(dots);
+    };
+    const placed = k.points.map((p) => toW(p.local));
+    addLine(placed, 0x39e07a);
+    if (k.hover && placed.length > 0) addLine([placed[placed.length - 1], toW(k.hover.local)], 0xffffff);
+    if (k.lastCut) {
+      const base = k.baseMesh.vertices.length;
+      addDots(k.lastCut.mesh.vertices.slice(base).map(toW), 0xffffff, 6);
+    }
+    addDots(placed, 0x39e07a, 8);
+    if (k.hover) addDots([toW(k.hover.local)], k.hover.snap ? 0xffd400 : 0xffffff, k.hover.snap ? 10 : 6);
+    scene.add(group);
+    k.group = group;
+    this.updateKnifeHud(k);
+    this.ctx.requestRender();
+  }
+
+  private updateKnifeHud(k: KnifeSession): void {
+    const flags = [
+      k.angle ? "angle 45" : "",
+      k.cutThrough ? "cut through" : "",
+      k.noSnap ? "snap off" : "",
+    ].filter(Boolean);
+    const cuts = k.lastCut && k.lastCut.cutFaceCount > 0 ? ` · ${k.lastCut.cutFaceCount} face(s)` : "";
+    this.ctx.setHud(
+      `Knife · ${k.points.length} point(s)${cuts}${flags.length ? ` · ${flags.join(", ")}` : ""} — click add point, Enter/Space confirm, Backspace remove last, C angle, Z cut through, Ctrl no snap, Esc cancel`
+    );
+  }
+
+  private confirmKnife(): void {
+    const k = this.knife;
+    if (!k) return;
+    const res = this.computeKnifeCut(k, false);
+    this.endKnife();
+    const say = (m: string) => useEditorStore.getState().setStatusMessage(m);
+    if (!res || res.cutFaceCount === 0) {
+      say(k.points.length < 2 ? "Knife: add at least two points" : "Knife: the path did not cross a face edge to edge");
+      return;
+    }
+    const engine = pixelEngine.model3d;
+    const node = engine.getNode(k.nodeId);
+    if (!node) return;
+    node.mesh = res.mesh;
+    engine.setSelectionGranularity("edge");
+    engine.selectedVertices[k.nodeId] = [];
+    engine.selectedFaces[k.nodeId] = [];
+    engine.selectedEdges[k.nodeId] = res.newEdges;
+    this.refreshGeometry(k.nodeObj, node);
+    commitModel3DUndoStep(k.beforeSnap, "Knife");
+    clearLastOperation();
+    say(`Knife cut ${res.cutFaceCount} face(s), ${res.newVertexCount} new vertex(es)`);
+  }
+
+  private readonly onKnifeKeyDown = (e: KeyboardEvent) => {
+    const k = this.knife;
+    if (!k) return;
+    if (/^F\d+$/.test(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (e.key === "Escape") {
+      this.cancelKnife();
+      return;
+    }
+    if (e.key === "Enter" || e.key === " ") {
+      this.confirmKnife();
+      return;
+    }
+    if (e.key === "Control" || e.key === "Meta") {
+      if (!k.noSnap) {
+        k.noSnap = true;
+        this.updateKnife();
+      }
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (e.key === "Backspace") {
+      k.points.pop();
+      this.updateKnife();
+    } else if (e.key.toLowerCase() === "c") {
+      k.angle = !k.angle;
+      this.updateKnife();
+    } else if (e.key.toLowerCase() === "z") {
+      k.cutThrough = !k.cutThrough;
+      this.updateKnife();
+    }
+  };
+
+  private readonly onKnifeKeyUp = (e: KeyboardEvent) => {
+    const k = this.knife;
+    if (!k) return;
+    if (/^F\d+$/.test(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if ((e.key === "Control" || e.key === "Meta") && k.noSnap) {
+      k.noSnap = false;
+      this.updateKnife();
+    }
+  };
+
+  private readonly onKnifePointerDown = (e: PointerEvent) => {
+    const k = this.knife;
+    if (!k) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (e.button === 2) {
+      this.cancelKnife();
+      return;
+    }
+    if (e.button !== 0) return;
+    const rect = this.hostRect();
+    if (rect) k.pointer = [e.clientX - rect.left, e.clientY - rect.top];
+    k.noSnap = e.ctrlKey || e.metaKey;
+    this.updateKnife();
+    const h = k.hover;
+    if (!h) return;
+    const node = pixelEngine.model3d.getNode(k.nodeId);
+    const last = k.points[k.points.length - 1];
+    if (node && last) {
+      const space = this.meshSpace(k.nodeObj, node);
+      const a = this.localToScreen(space, last.local);
+      const b = this.localToScreen(space, h.local);
+      if (a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < 2) return;
+    }
+    k.points.push(h);
+    this.updateKnife();
+  };
+
+  private readonly onKnifePointerMove = (e: PointerEvent) => {
+    const k = this.knife;
+    const rect = this.hostRect();
+    if (!k || !rect) return;
+    this.lastClient = [e.clientX, e.clientY];
+    k.pointer = [e.clientX - rect.left, e.clientY - rect.top];
+    k.noSnap = e.ctrlKey || e.metaKey;
+    this.updateKnife();
+  };
+
+  private readonly onKnifeWheel = (e: WheelEvent) => {
+    if (!this.knife) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
   };
 
   // -------------------------------------------------------------------------

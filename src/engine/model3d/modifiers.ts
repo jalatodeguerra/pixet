@@ -13,7 +13,9 @@
 // `getEvaluatedMesh(node, "viewport" | "export")` instead of reading `node.mesh`.
 
 import { cloneModelNode, clonePolyFace, clonePolyMeshData } from "./Model3DEngine.ts";
-import { bevelEdges, computeFaceNormal } from "./meshOps.ts";
+import { bevelEdgeSet } from "./bevelAll.ts";
+import { computeFaceNormal } from "./meshOps.ts";
+import { catmullClark } from "./subsurf.ts";
 import { cloneModifiers, isSpriteModifierType } from "./modifierTypes.ts";
 import type {
   ArrayModifier,
@@ -388,9 +390,10 @@ function subdivideOnce(mesh: PolyMeshData): PolyMeshData {
 function applySubdivide(mesh: PolyMeshData, m: SubdivideModifier, maxFaces: number): PolyMeshData | null {
   const levels = Math.max(1, Math.min(3, Math.round(m.levels)));
   let cur = mesh;
+  const smooth = m.mode === "smooth";
   for (let l = 0; l < levels; l++) {
     if (cur.faces.length * 4 > maxFaces) return null;
-    cur = subdivideOnce(cur);
+    cur = smooth ? catmullClark(cur) : subdivideOnce(cur);
   }
   return cur;
 }
@@ -475,9 +478,8 @@ function applySolidify(mesh: PolyMeshData, m: SolidifyModifier, maxFaces: number
 }
 
 // ---------------------------------------------------------------------------
-// Bevel (sharp edges). bevelEdges() leaves edges that share a vertex with an already
-// processed edge untouched, so only a maximal vertex-disjoint subset (greedy, stable order)
-// of the sharp edges is passed in. Adjacent sharp edges are therefore NOT all beveled.
+// Bevel (sharp edges). Every edge sharper than the angle threshold is beveled; vertices where
+// several beveled edges meet get a corner patch (see bevelAll.ts).
 // ---------------------------------------------------------------------------
 
 function applyBevel(mesh: PolyMeshData, m: BevelModifier, maxFaces: number): PolyMeshData | null {
@@ -495,7 +497,6 @@ function applyBevel(mesh: PolyMeshData, m: BevelModifier, maxFaces: number): Pol
   });
   const cosLimit = Math.cos((Math.max(0, Math.min(180, m.angleDeg)) * Math.PI) / 180);
   const normals = mesh.faces.map((f) => computeFaceNormal(mesh.vertices, f));
-  const used = new Set<number>();
   const edges: Array<[number, number]> = [];
   for (const [k, fl] of edgeFaces) {
     if (fl.length !== 2) continue;
@@ -504,13 +505,10 @@ function applyBevel(mesh: PolyMeshData, m: BevelModifier, maxFaces: number): Pol
     const dot = na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2];
     if (dot >= cosLimit) continue; // angle <= threshold
     const [a, b] = k.split("_").map(Number);
-    if (used.has(a) || used.has(b)) continue;
-    used.add(a);
-    used.add(b);
     edges.push([a, b]);
   }
   if (edges.length === 0) return clonePolyMeshData(mesh);
-  const res = bevelEdges(mesh, edges, m.widthPx).mesh;
+  const res = bevelEdgeSet(mesh, edges, m.widthPx).mesh;
   if (res.faces.length > maxFaces) return null;
   const prefix = `${m.id}.`;
   const seen = new Set(mesh.faces.map((f) => f.id));

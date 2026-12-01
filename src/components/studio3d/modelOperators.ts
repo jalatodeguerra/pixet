@@ -10,6 +10,8 @@ import {
   isEditMode,
   joinSelectedObjects,
   subdivideSelected,
+  subdivideSmoothSelected,
+  spinSelected,
   mergeSelectedAtCenter,
   revealHiddenElements,
   selectAllElements,
@@ -102,6 +104,9 @@ export const MODEL_OPERATORS: ModelOperator[] = [
   { id: "bevel", title: "Bevel Edges / Vertices", category: "Edit Mode", shortcut: "Ctrl+B", keywords: ["chamfer"], run: () => startModelModal("bevel") },
   { id: "loopCut", title: "Loop Cut", category: "Edit Mode", shortcut: "Ctrl+R", keywords: ["edge ring", "cut", "knife"], run: () => startModelModal("loopcut") },
   { id: "subdivide", title: "Subdivide", category: "Edit Mode", shortcut: "", keywords: ["split", "faces", "edges"], run: subdivideSelected },
+  { id: "subdivideSmooth", title: "Subdivide Smooth", category: "Edit Mode", shortcut: "", keywords: ["catmull", "clark", "round", "subsurf", "faces"], run: subdivideSmoothSelected },
+  { id: "knife", title: "Knife", category: "Edit Mode", shortcut: "K", keywords: ["cut", "slice", "split"], run: () => startModelModal("knife") },
+  { id: "spin", title: "Spin", category: "Edit Mode", shortcut: "", keywords: ["lathe", "revolve", "rotate", "profile", "screw"], run: spinSelected },
   { id: "edgeSlide", title: "Edge Slide", category: "Edit Mode", shortcut: "G G", keywords: ["slide", "loop", "move along"], run: () => startModelModal("slide") },
   { id: "vertexSlide", title: "Vertex Slide", category: "Edit Mode", shortcut: "Shift+V", keywords: ["slide", "move along"], run: () => startModelModal("vslide") },
   { id: "proportional", title: "Toggle Proportional Editing", category: "Edit Mode", shortcut: "O", keywords: ["falloff", "soft", "influence"], run: toggleProportionalEditing },
@@ -136,7 +141,7 @@ export const MODEL_OPERATORS: ModelOperator[] = [
 
 /** Operators that only make sense in one mode. */
 const EDIT_ONLY = new Set([
-  "extrude", "inset", "bevel", "loopCut", "subdivide", "edgeSlide", "vertexSlide", "merge", "delete", "fill", "separate", "hide",
+  "extrude", "inset", "bevel", "loopCut", "subdivide", "subdivideSmooth", "knife", "spin", "edgeSlide", "vertexSlide", "merge", "delete", "fill", "separate", "hide",
   "hideUnselected", "reveal", "proportional", "proportionalConnected", "selectLinkedPick", "selectLinked", "grow", "shrink",
 ]);
 const OBJECT_ONLY = new Set(["joinObjects", "duplicateObjects"]);
