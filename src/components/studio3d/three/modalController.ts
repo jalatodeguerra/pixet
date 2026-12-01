@@ -16,6 +16,21 @@ import {
 } from "../../../engine/model3d/boxSelect";
 import { clonePolyMeshData } from "../../../engine/model3d/Model3DEngine";
 import {
+  falloffLabel,
+  proportionalWeights,
+  stepProportionalSize,
+  transformMeshVerticesProportional,
+} from "../../../engine/model3d/proportional";
+import {
+  findSnapPoint,
+  snapActive,
+  snapSourcePoint,
+  snapTargetLabel,
+  snapTranslation,
+} from "../../../engine/model3d/snapTargets";
+import { vec3Dot, vec3Length, vec3Scale } from "../../../engine/model3d/quatMath";
+import { buildEditSnapSet, buildObjectSnapSet, makeProjector, pointerRay, type SnapSet } from "./modalSnap";
+import {
   edgeSlideMoves,
   pickSlideNeighbor,
   planSlide,
@@ -106,6 +121,8 @@ export interface ModalContext {
   rebuildOverlay(): void;
   requestRender(): void;
   setHud(text: string | null): void;
+  /** Shows the snap target indicator at a world position, or hides it. */
+  setSnapIndicator(world: Vec3 | null): void;
   setBoxRect(rect: ScreenRect | null): void;
 }
 
@@ -115,6 +132,10 @@ interface EditTarget {
   baseMesh: PolyMeshData;
   vertexIndices: number[];
   space: MeshWorldSpace;
+  /** The mesh without Edit Mode hidden faces (what proportional falloff walks). */
+  visMesh?: PolyMeshData;
+  /** Vertex positions in world * ppu (the proportional radius is in mesh pixels). */
+  positionsPx?: Vec3[];
 }
 
 interface ScalarTarget {
@@ -176,7 +197,16 @@ interface ModalSession {
   /** Axis used when no X/Y/Z key is active (extrude normal). */
   customAxis: Vec3 | null;
   typed: string;
+  /** Grid / increment snapping is in effect (header toggle XOR Ctrl, with the Increment target). */
   snap: boolean;
+  /** Ctrl (or Cmd) is held. */
+  ctrl: boolean;
+  /** Snapping is in effect for any target (toggle XOR Ctrl). */
+  snapOn: boolean;
+  snapSet?: SnapSet;
+  /** Cached proportional weights and the settings they were computed for. */
+  prop?: { key: string; weights: Map<number, number> };
+  propCircle: THREE.LineLoop | null;
   edit?: EditTarget;
   scalar?: ScalarTarget;
   slide?: SlideState;
@@ -360,6 +390,9 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       customAxis,
       typed: "",
       snap: false,
+      ctrl: false,
+      snapOn: false,
+      propCircle: null,
       axisLine: null,
     };
   }
@@ -420,6 +453,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       baseMesh: clonePolyMeshData(node.mesh),
       vertexIndices: verts,
       space: this.meshSpace(obj, node),
+      visMesh: visibleMesh(node),
     };
     this.begin(session);
     return null;
@@ -616,7 +650,9 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     window.addEventListener("keyup", this.onSessionKeyUp, true);
     window.addEventListener("pointerdown", this.onSessionPointerDown, true);
     window.addEventListener("pointermove", this.onSessionPointerMove, true);
+    window.addEventListener("wheel", this.onSessionWheel, { capture: true, passive: false });
     window.addEventListener("contextmenu", this.onContextMenu, true);
+    this.refreshSnapFlags(session);
     this.syncAxisLine();
     this.update();
   }
@@ -649,9 +685,12 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     window.removeEventListener("keyup", this.onSessionKeyUp, true);
     window.removeEventListener("pointerdown", this.onSessionPointerDown, true);
     window.removeEventListener("pointermove", this.onSessionPointerMove, true);
+    window.removeEventListener("wheel", this.onSessionWheel, true);
     // The right-click that cancels is followed by a contextmenu event: keep suppressing it briefly.
     window.setTimeout(() => window.removeEventListener("contextmenu", this.onContextMenu, true), 300);
     if (s?.axisLine) this.removeAxisLine(s.axisLine);
+    if (s?.propCircle) this.removeAxisLine(s.propCircle);
+    this.ctx.setSnapIndicator(null);
     this.unlockInput();
     this.ctx.setHud(null);
     this.ctx.requestRender();
@@ -799,17 +838,27 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       return;
     }
 
-    const op = this.resolveOp(s);
+    const op = this.resolveOpWithSnap(s);
+    const prop = this.proportionalWeights(s);
     if (s.edit) {
       const node = engine.getNode(s.edit.nodeId);
       if (node) {
-        node.mesh = transformMeshVerticesByOp(
-          s.edit.baseMesh,
-          s.edit.vertexIndices,
-          s.edit.space,
-          op,
-          toVec3(s.pivotWorld)
-        );
+        node.mesh = prop
+          ? transformMeshVerticesProportional(
+              s.edit.baseMesh,
+              s.edit.vertexIndices,
+              prop,
+              s.edit.space,
+              op,
+              toVec3(s.pivotWorld)
+            )
+          : transformMeshVerticesByOp(
+              s.edit.baseMesh,
+              s.edit.vertexIndices,
+              s.edit.space,
+              op,
+              toVec3(s.pivotWorld)
+            );
         this.refreshGeometry(s.edit.nodeObj, node);
       }
     } else if (s.objects) {
@@ -823,10 +872,181 @@ export class ModalOperatorController implements ModalBridgeHandlers {
         typed: s.typed,
         op,
         snap: s.snap,
+        extras: this.hudExtras(s, prop !== null),
       })
     );
+    this.syncPropCircle(s, prop !== null, op);
     this.ctx.requestRender();
   }
+
+  // -------------------------------------------------------------------------
+  // Snapping and proportional editing
+  // -------------------------------------------------------------------------
+
+  /** Recomputes the snap flags from the header toggle and the held Ctrl key. */
+  private refreshSnapFlags(s: ModalSession): void {
+    const st = useEditorStore.getState().studio3d;
+    s.snapOn = snapActive(st.snapEnabled, s.ctrl);
+    const elementSnap = s.kind === "grab" && st.snapTarget !== "increment";
+    s.snap = s.snapOn && !elementSnap;
+  }
+
+  /** Grab op, replaced by a snapped translation when an element target is under the cursor. */
+  private resolveOpWithSnap(s: ModalSession): ResolvedModalOp {
+    const op = this.resolveOp(s);
+    this.ctx.setSnapIndicator(null);
+    const st = useEditorStore.getState().studio3d;
+    if (s.kind !== "grab" || !s.snapOn || st.snapTarget === "increment" || s.typed || op.kind !== "grab") {
+      return op;
+    }
+    const cam = this.ctx.getCamera();
+    const rect = this.hostRect();
+    if (!cam || !rect) return op;
+    const set = this.ensureSnapSet(s);
+    if (!set) return op;
+    const project = makeProjector(cam, rect.width, rect.height);
+    const hit = findSnapPoint(set.cands, {
+      target: st.snapTarget,
+      pointer: s.pointer,
+      project,
+      ray: st.snapTarget === "face" ? pointerRay(cam, rect.width, rect.height, s.pointer) : undefined,
+      thresholdPx: 14,
+    });
+    if (!hit) return op;
+    const source = snapSourcePoint({
+      snapWith: st.snapWith,
+      moving: set.moving,
+      pivot: toVec3(s.pivotWorld),
+      active: set.active,
+      startPointer: s.startPointer,
+      project,
+    });
+    let t = snapTranslation(source, hit.point);
+    if (s.axis) {
+      const a = MODAL_AXIS_VECTORS[s.axis];
+      t = vec3Scale(a, vec3Dot(t, a));
+    }
+    this.ctx.setSnapIndicator(hit.point);
+    return { kind: "grab", translation: t, valuePx: vec3Length(t) * this.ppu() };
+  }
+
+  private ensureSnapSet(s: ModalSession): SnapSet | null {
+    if (s.snapSet) return s.snapSet;
+    const engine = pixelEngine.model3d;
+    if (s.edit) {
+      s.snapSet = buildEditSnapSet(
+        engine,
+        this.ctx.getNodeObjects(),
+        s.edit.nodeId,
+        s.edit.baseMesh,
+        s.edit.vertexIndices,
+        this.ppu()
+      );
+    } else if (s.objects) {
+      s.snapSet = buildObjectSnapSet(
+        engine,
+        this.ctx.getNodeObjects(),
+        new Set(s.objects.map((o) => o.node.id)),
+        engine.activeNodeId,
+        this.ppu()
+      );
+    }
+    return s.snapSet ?? null;
+  }
+
+  /** Proportional weights for the current settings, or null when proportional editing is off here. */
+  private proportionalWeights(s: ModalSession): Map<number, number> | null {
+    const st = useEditorStore.getState().studio3d;
+    const edit = s.edit;
+    if (!st.proportional || !edit || s.scalar || s.slide) return null;
+    if (s.kind !== "grab" && s.kind !== "rotate" && s.kind !== "scale") return null;
+    const key = `${st.proportionalSize}|${st.proportionalFalloff}|${st.proportionalConnected}`;
+    if (s.prop?.key === key) return s.prop.weights;
+    if (!edit.positionsPx) {
+      const ppu = this.ppu();
+      edit.positionsPx = edit.baseMesh.vertices.map((v): Vec3 => {
+        const w = meshLocalToWorld(edit.space, v);
+        return [w[0] * ppu, w[1] * ppu, w[2] * ppu];
+      });
+    }
+    const weights = proportionalWeights({
+      mesh: edit.visMesh ?? edit.baseMesh,
+      positions: edit.positionsPx,
+      selected: edit.vertexIndices,
+      radius: st.proportionalSize,
+      falloff: st.proportionalFalloff,
+      connected: st.proportionalConnected,
+    });
+    s.prop = { key, weights };
+    return weights;
+  }
+
+  private hudExtras(s: ModalSession, proportional: boolean): string[] {
+    const st = useEditorStore.getState().studio3d;
+    const out: string[] = [];
+    if (s.snapOn && s.kind === "grab" && st.snapTarget !== "increment") {
+      out.push(`Snap ${snapTargetLabel(st.snapTarget)}`);
+    }
+    if (proportional) {
+      out.push(
+        `PE ${falloffLabel(st.proportionalFalloff)} ${trimFactor(st.proportionalSize)} px${st.proportionalConnected ? " connected" : ""}`
+      );
+    }
+    return out;
+  }
+
+  /** Camera-facing circle at the pivot (following a grab) showing the proportional radius. */
+  private syncPropCircle(s: ModalSession, on: boolean, op: ResolvedModalOp): void {
+    const scene = this.ctx.getScene();
+    const cam = this.ctx.getCamera();
+    if (!scene || !cam) return;
+    if (!on) {
+      if (s.propCircle) {
+        this.removeAxisLine(s.propCircle);
+        s.propCircle = null;
+      }
+      return;
+    }
+    if (!s.propCircle) {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i < 64; i++) {
+        const a = (i / 64) * Math.PI * 2;
+        pts.push(new THREE.Vector3(Math.cos(a), Math.sin(a), 0));
+      }
+      const circle = new THREE.LineLoop(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.85 })
+      );
+      circle.renderOrder = 32;
+      circle.frustumCulled = false;
+      scene.add(circle);
+      s.propCircle = circle;
+    }
+    const st = useEditorStore.getState().studio3d;
+    const p = s.pivotWorld;
+    const t = op.kind === "grab" ? op.translation : [0, 0, 0];
+    const r = st.proportionalSize / this.ppu();
+    s.propCircle.position.set(p.x + t[0], p.y + t[1], p.z + t[2]);
+    s.propCircle.scale.set(r, r, r);
+    s.propCircle.quaternion.copy(cam.quaternion);
+  }
+
+  /** Wheel / PageUp / PageDown: grow or shrink the proportional radius. */
+  private adjustProportionalSize(s: ModalSession, grow: boolean): void {
+    const st = useEditorStore.getState();
+    if (!st.studio3d.proportional || !s.edit || s.scalar || s.slide) return;
+    st.patchStudio3D({ proportionalSize: stepProportionalSize(st.studio3d.proportionalSize, grow) });
+    this.update();
+  }
+
+  private readonly onSessionWheel = (e: WheelEvent) => {
+    const s = this.session;
+    if (!s) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (e.deltaY !== 0) this.adjustProportionalSize(s, e.deltaY < 0);
+  };
 
   private applyToObjects(objects: ObjectTarget[], op: ResolvedModalOp, pivot: THREE.Vector3): void {
     const ppu = this.ppu();
@@ -936,11 +1156,31 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       return;
     }
     if (e.key === "Control" || e.key === "Meta") {
-      s.snap = true;
+      s.ctrl = true;
+      this.refreshSnapFlags(s);
       this.update();
       return;
     }
     if (e.key === "Shift" || e.key === "Alt") return;
+
+    const st = useEditorStore.getState();
+    // Shift+Tab toggles snapping, O proportional editing, Alt+O connected-only, PageUp/PageDown the radius.
+    if (e.key === "Tab" && e.shiftKey) {
+      st.patchStudio3D({ snapEnabled: !st.studio3d.snapEnabled });
+      this.refreshSnapFlags(s);
+      this.update();
+      return;
+    }
+    if (e.code === "KeyO" && !e.ctrlKey && !e.metaKey && !e.shiftKey && s.edit && !s.scalar && !s.slide) {
+      if (e.altKey) st.patchStudio3D({ proportionalConnected: !st.studio3d.proportionalConnected });
+      else if (!e.repeat) st.patchStudio3D({ proportional: !st.studio3d.proportional });
+      this.update();
+      return;
+    }
+    if ((e.key === "PageUp" || e.key === "PageDown") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      this.adjustProportionalSize(s, e.key === "PageUp");
+      return;
+    }
 
     const lower = e.key.toLowerCase();
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !s.scalar && !s.slide && (lower === "x" || lower === "y" || lower === "z")) {
@@ -968,7 +1208,8 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     e.preventDefault();
     e.stopPropagation();
     if (e.key === "Control" || e.key === "Meta") {
-      s.snap = false;
+      s.ctrl = false;
+      this.refreshSnapFlags(s);
       this.update();
     }
   };
@@ -989,7 +1230,8 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     if (!rect) return;
     this.lastClient = [e.clientX, e.clientY];
     s.pointer = [e.clientX - rect.left, e.clientY - rect.top];
-    s.snap = e.ctrlKey || e.metaKey;
+    s.ctrl = e.ctrlKey || e.metaKey;
+    this.refreshSnapFlags(s);
     this.update();
   };
 

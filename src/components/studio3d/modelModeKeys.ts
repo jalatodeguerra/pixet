@@ -23,6 +23,9 @@ import {
   openOperatorSearch,
   startLinkedAtCursor,
   startModelModal,
+  toggleProportionalConnected,
+  toggleProportionalEditing,
+  toggleSnapping,
 } from "./modelOperators";
 
 const DIGIT_GRANULARITY: Record<string, EditGranularity> = {
@@ -57,6 +60,10 @@ function start(kind: ModalRequestKind): void {
  *   H / Shift+H   hide selected / unselected    Alt+H       reveal hidden
  *   L             select linked under cursor    Ctrl+L      select linked from selection
  *   Ctrl+Numpad+  grow selection                Ctrl+Numpad-  shrink selection
+ *   O / Alt+O     proportional editing on / off / connected only (Edit Mode; header: falloff)
+ *                 during G / R / S: wheel or PageUp/PageDown = radius, O toggles, circle shows the radius
+ *   Shift+Tab     snapping on / off (header magnet + target: Increment, Vertex, Edge, Face,
+ *                 Edge Center; With: Closest, Center, Active); Ctrl held in a modal inverts it
  *   F3            operator search (Edit / Object Mode operators, Enter runs)
  *
  * Mouse (Edit Mode): click selects, Shift+click toggles, Ctrl+click selects the shortest
@@ -70,6 +77,19 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
   if (e.key === "F3" && !ctrl && !e.altKey && !e.shiftKey) {
     e.preventDefault();
     if (!e.repeat) openOperatorSearch();
+    return true;
+  }
+
+  if (e.key === "Tab" && e.shiftKey && !ctrl && !e.altKey) {
+    e.preventDefault();
+    if (!e.repeat) toggleSnapping();
+    return true;
+  }
+
+  // Alt+O (e.code: Alt composes a different e.key on some layouts) toggles connected-only falloff.
+  if (e.altKey && !ctrl && !e.shiftKey && e.code === "KeyO" && edit) {
+    e.preventDefault();
+    if (!e.repeat) toggleProportionalConnected();
     return true;
   }
 
@@ -204,7 +224,7 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
 
   if (!edit) {
     // E / I / M / X only act on geometry; in Object Mode they must not trigger gizmo or Draw shortcuts.
-    if (key === "e" || key === "i" || key === "m" || key === "x" || key === "f" || key === "p" || key === "h" || key === "l") {
+    if (key === "e" || key === "i" || key === "m" || key === "o" || key === "x" || key === "f" || key === "p" || key === "h" || key === "l") {
       e.preventDefault();
       return true;
     }
@@ -219,6 +239,10 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
     case "i":
       e.preventDefault();
       if (!e.repeat) start("inset");
+      return true;
+    case "o":
+      e.preventDefault();
+      if (!e.repeat) toggleProportionalEditing();
       return true;
     case "m":
       e.preventDefault();

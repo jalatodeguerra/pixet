@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, Eye, EyeOff, Magnet } from "lucide-react";
+import { Check, ChevronDown, CircleDot, Eye, EyeOff, Magnet } from "lucide-react";
 import {
   enterEditMode,
   exitEditMode,
@@ -15,6 +15,17 @@ import {
   shadingButtonLabel,
   type GizmoAxis,
 } from "../../engine/model3d/studio3dViewOptions";
+import {
+  FALLOFF_ENTRIES,
+  MAX_PROPORTIONAL_SIZE,
+  MIN_PROPORTIONAL_SIZE,
+  falloffLabel,
+} from "../../engine/model3d/proportional";
+import {
+  SNAP_TARGET_ENTRIES,
+  SNAP_WITH_ENTRIES,
+  snapTargetLabel,
+} from "../../engine/model3d/snapTargets";
 import type { Rotate3DCameraPreset } from "../../engine/tools/rotate3d";
 import { useEditorStore } from "../../store/editorStore";
 import { applyStudio3DCameraPreset } from "./studio3dActions";
@@ -128,6 +139,118 @@ export function MenuItem({
       <span className="m3d-vh-item-label">{label}</span>
       {hint && <span className="m3d-vh-item-hint">{hint}</span>}
     </button>
+  );
+}
+
+/** Snapping magnet (Shift+Tab) + target / "snap with" dropdown, and proportional editing (O) + falloff dropdown. */
+function EditAssistRow() {
+  const studio3d = useEditorStore((s) => s.studio3d);
+  const patch = useEditorStore((s) => s.patchStudio3D);
+  return (
+    <div className="m3d-vh-row" data-testid="m3d-assist-row">
+      <button
+        type="button"
+        className={`m3d-vh-icon${studio3d.snapEnabled ? " active" : ""}`}
+        title="Snapping (Shift+Tab). Hold Ctrl during G to invert."
+        aria-label="Snapping"
+        aria-pressed={studio3d.snapEnabled}
+        data-testid="m3d-snap-toggle"
+        onClick={() => patch({ snapEnabled: !studio3d.snapEnabled })}
+      >
+        <Magnet size={13} />
+      </button>
+      <HeaderMenu
+        label={snapTargetLabel(studio3d.snapTarget)}
+        title="Snap target: what grab snaps to"
+        align="right"
+        testId="m3d-snap-menu"
+      >
+        {(close) => (
+          <>
+            <div className="m3d-vh-menu-title">Snap To</div>
+            {SNAP_TARGET_ENTRIES.map((t) => (
+              <MenuItem
+                key={t.id}
+                label={t.label}
+                hint={t.id === "increment" ? `${studio3d.snapPx} px` : undefined}
+                checked={studio3d.snapTarget === t.id}
+                onClick={() => {
+                  patch({ snapTarget: t.id });
+                  close();
+                }}
+              />
+            ))}
+            <div className="m3d-vh-menu-sep" />
+            <div className="m3d-vh-menu-title">Snap With</div>
+            {SNAP_WITH_ENTRIES.map((w) => (
+              <MenuItem
+                key={w.id}
+                label={w.label}
+                checked={studio3d.snapWith === w.id}
+                onClick={() => patch({ snapWith: w.id })}
+              />
+            ))}
+          </>
+        )}
+      </HeaderMenu>
+      <span className="m3d-vh-sep" />
+      <button
+        type="button"
+        className={`m3d-vh-icon${studio3d.proportional ? " active" : ""}`}
+        title="Proportional Editing (O): G / R / S also move nearby vertices. Wheel or PageUp/PageDown resizes."
+        aria-label="Proportional Editing"
+        aria-pressed={studio3d.proportional}
+        data-testid="m3d-proportional-toggle"
+        onClick={() => patch({ proportional: !studio3d.proportional })}
+      >
+        <CircleDot size={13} />
+      </button>
+      <HeaderMenu
+        label={falloffLabel(studio3d.proportionalFalloff)}
+        title="Proportional falloff"
+        align="right"
+        testId="m3d-falloff-menu"
+      >
+        {() => (
+          <>
+            <div className="m3d-vh-menu-title">Falloff</div>
+            {FALLOFF_ENTRIES.map((f) => (
+              <MenuItem
+                key={f.id}
+                label={f.label}
+                checked={studio3d.proportionalFalloff === f.id}
+                onClick={() => patch({ proportionalFalloff: f.id })}
+              />
+            ))}
+            <div className="m3d-vh-menu-sep" />
+            <MenuItem
+              label="Connected Only"
+              hint="Alt+O"
+              checked={studio3d.proportionalConnected}
+              onClick={() => patch({ proportionalConnected: !studio3d.proportionalConnected })}
+            />
+            <label className="m3d-vh-field">
+              <span>Size (px)</span>
+              <input
+                type="number"
+                min={MIN_PROPORTIONAL_SIZE}
+                max={MAX_PROPORTIONAL_SIZE}
+                step={1}
+                value={studio3d.proportionalSize}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v)) {
+                    patch({
+                      proportionalSize: Math.min(MAX_PROPORTIONAL_SIZE, Math.max(MIN_PROPORTIONAL_SIZE, v)),
+                    });
+                  }
+                }}
+              />
+            </label>
+          </>
+        )}
+      </HeaderMenu>
+    </div>
   );
 }
 
@@ -368,6 +491,7 @@ export function ViewportHeader({
             {isOrthoMode ? "Ortho" : "Persp"}
           </button>
         </div>
+        {inModel && <EditAssistRow />}
         <AxisGizmo quat={camQuat} />
       </div>
     </>

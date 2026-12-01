@@ -107,6 +107,8 @@ import {
   type PropertiesTabId,
 } from "../engine/ui/propertiesTabs.ts";
 import { migrateStudio3DModeFields } from "../engine/model3d/studio3dModes.ts";
+import type { FalloffKind } from "../engine/model3d/proportional";
+import type { SnapTargetKind, SnapWithKind } from "../engine/model3d/snapTargets";
 
 export type {
   BlendMode,
@@ -311,6 +313,17 @@ export interface Studio3DState {
   subMode: Model3DSubMode;
   gizmoMode: GizmoMode;
   snapPx: number;
+  /** Magnet toggle (Shift+Tab): snap modal grab to `snapTarget`; Ctrl inverts while held. */
+  snapEnabled: boolean;
+  snapTarget: SnapTargetKind;
+  snapWith: SnapWithKind;
+  /** Proportional editing (O) for modal G/R/S in Edit Mode. */
+  proportional: boolean;
+  proportionalFalloff: FalloffKind;
+  /** Alt+O: measure falloff distance along edges instead of straight-line. */
+  proportionalConnected: boolean;
+  /** Influence radius in mesh pixels; the wheel / PageUp / PageDown change it during a modal. */
+  proportionalSize: number;
   shadingMode: ShadingMode;
   wireframeOverlay: boolean;
   cullBackfacesInView: boolean;
@@ -422,6 +435,13 @@ const DEFAULT_STUDIO3D_STATE: Studio3DState = {
   subMode: "model",
   gizmoMode: "move",
   snapPx: 1,
+  snapEnabled: false,
+  snapTarget: "increment",
+  snapWith: "closest",
+  proportional: false,
+  proportionalFalloff: "smooth",
+  proportionalConnected: false,
+  proportionalSize: 12,
   shadingMode: "solid",
   wireframeOverlay: false,
   cullBackfacesInView: false,
