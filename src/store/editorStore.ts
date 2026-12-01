@@ -591,7 +591,14 @@ export type ToolId =
   | "wand"
   | "move"
   | "tileStamp"
-  | "isoBox";
+  | "isoBox"
+  | "text"
+  | "outline"
+  | "colorReplace";
+
+export type TextFontId = "tiny3x5" | "std5x7";
+export type OutlineToolPlacement = "outside" | "inside";
+export type ColorReplaceScopeId = "contiguous" | "layer" | "frames" | "all";
 
 export type LayerKind =
   | "raster"
@@ -699,6 +706,17 @@ interface EditorState {
   pixelPerfect: boolean;
   shapeFilled: boolean;
   fillContiguous: boolean;
+  textFont: TextFontId;
+  textLetterSpacing: number;
+  textLineSpacing: number;
+  textOutline: boolean;
+  outlinePlacement: OutlineToolPlacement;
+  outlineCorners: boolean;
+  outlineRegion8: boolean;
+  outlineWholeLayer: boolean;
+  colorReplaceScope: ColorReplaceScopeId;
+  colorReplaceTolerance: number;
+  colorReplaceDiagonal8: boolean;
   symmetryX: boolean;
   symmetryY: boolean;
   symmetryAxisX: number | null;
@@ -978,6 +996,17 @@ interface EditorState {
   togglePixelPerfect: () => void;
   toggleShapeFilled: () => void;
   toggleFillContiguous: () => void;
+  setTextFont: (font: TextFontId) => void;
+  setTextLetterSpacing: (px: number) => void;
+  setTextLineSpacing: (px: number) => void;
+  toggleTextOutline: () => void;
+  setOutlinePlacement: (placement: OutlineToolPlacement) => void;
+  toggleOutlineCorners: () => void;
+  toggleOutlineRegion8: () => void;
+  toggleOutlineWholeLayer: () => void;
+  setColorReplaceScope: (scope: ColorReplaceScopeId) => void;
+  setColorReplaceTolerance: (tol: number) => void;
+  toggleColorReplaceDiagonal8: () => void;
   toggleSymmetryX: () => void;
   toggleSymmetryY: () => void;
   setSymmetryAxisX: (axis: number | null) => void;
@@ -1430,6 +1459,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   pixelPerfect: true,
   shapeFilled: false,
   fillContiguous: true,
+  textFont: "std5x7",
+  textLetterSpacing: 1,
+  textLineSpacing: 1,
+  textOutline: false,
+  outlinePlacement: "outside",
+  outlineCorners: true,
+  outlineRegion8: false,
+  outlineWholeLayer: false,
+  colorReplaceScope: "contiguous",
+  colorReplaceTolerance: 0,
+  colorReplaceDiagonal8: false,
   symmetryX: false,
   symmetryY: false,
   symmetryAxisX: null,
@@ -1799,6 +1839,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   toggleShapeFilled: () => set((s) => ({ shapeFilled: !s.shapeFilled })),
   toggleFillContiguous: () =>
     set((s) => ({ fillContiguous: !s.fillContiguous })),
+  setTextFont: (textFont) => set({ textFont }),
+  setTextLetterSpacing: (px) =>
+    set({ textLetterSpacing: Math.max(0, Math.min(8, Math.round(px))) }),
+  setTextLineSpacing: (px) =>
+    set({ textLineSpacing: Math.max(0, Math.min(16, Math.round(px))) }),
+  toggleTextOutline: () => set((s) => ({ textOutline: !s.textOutline })),
+  setOutlinePlacement: (outlinePlacement) => set({ outlinePlacement }),
+  toggleOutlineCorners: () =>
+    set((s) => ({ outlineCorners: !s.outlineCorners })),
+  toggleOutlineRegion8: () =>
+    set((s) => ({ outlineRegion8: !s.outlineRegion8 })),
+  toggleOutlineWholeLayer: () =>
+    set((s) => ({ outlineWholeLayer: !s.outlineWholeLayer })),
+  setColorReplaceScope: (colorReplaceScope) => set({ colorReplaceScope }),
+  setColorReplaceTolerance: (tol) =>
+    set({
+      colorReplaceTolerance: Math.max(0, Math.min(255, Math.round(tol))),
+    }),
+  toggleColorReplaceDiagonal8: () =>
+    set((s) => ({ colorReplaceDiagonal8: !s.colorReplaceDiagonal8 })),
   toggleSymmetryX: () => set((s) => ({ symmetryX: !s.symmetryX })),
   toggleSymmetryY: () => set((s) => ({ symmetryY: !s.symmetryY })),
   setSymmetryAxisX: (axis) =>

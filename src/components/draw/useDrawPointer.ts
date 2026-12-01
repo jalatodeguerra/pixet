@@ -7,6 +7,8 @@ import {
 } from "../../engine/document/PixelBuffer";
 import { pixelEngine } from "../../engine/document/PixelEngine";
 import { syncHistoryAndCelState } from "../../engine/document/historyActions";
+import { applyBufferFilterAction } from "../../engine/document/filterActions";
+import { commitPixelStamp } from "../../engine/document/stampActions";
 import {
   commitFloatingSelection,
   deselectAll,
@@ -49,6 +51,16 @@ import {
   generateSprayPoints,
 } from "../../engine/tools/sprayJumble";
 import { snapRgbaToPalette } from "../../engine/tools/paletteOps";
+import { computeOutlineEdit } from "../../engine/tools/outlineTool";
+import {
+  replaceColorContiguous,
+  replaceColorGlobal,
+} from "../../engine/tools/colorReplaceTool";
+import {
+  getPixelFont,
+  layoutText,
+  renderTextStamp,
+} from "../../engine/tools/pixelFont";
 import { expandSymmetryV2, type SymmetryConfig } from "../../engine/tools/symmetry";
 import {
   isLayerEffectivelyLocked,
@@ -72,6 +84,31 @@ export type DrawDragPreview =
     }
   | { kind: "polygon"; points: Point[]; cursor: Point }
   | null;
+
+export interface TextSession {
+  x: number;
+  y: number;
+  text: string;
+  layerId: string;
+  frameIndex: number;
+  /** Bumps whenever a new session starts so the input can re-focus. */
+  id: number;
+}
+
+function resolveTextColors(state: ReturnType<typeof useEditorStore.getState>): {
+  fill: RGBA;
+  outline: RGBA;
+} {
+  const paletteRgba = state.paletteLock
+    ? state.palette.map((h) => hexToRgba(h, 255))
+    : undefined;
+  const snap = (c: RGBA): RGBA =>
+    paletteRgba && paletteRgba.length > 0 ? snapRgbaToPalette(c, paletteRgba) : c;
+  return {
+    fill: snap(hexToRgba(state.primaryColor, state.primaryAlpha)),
+    outline: snap(hexToRgba(state.secondaryColor, 255)),
+  };
+}
 
 interface ActiveDrawStroke {
   kind:
@@ -460,6 +497,118 @@ export function useDrawPointer({
   const lastStrokeEndRef = useRef<Map<string, Point>>(new Map());
   const suppressContextMenuRef = useRef(false);
   const [dragPreview, setDragPreview] = useState<DrawDragPreview>(null);
+  const textRef = useRef<TextSession | null>(null);
+  const textIdRef = useRef(0);
+  const [textSession, setTextSessionState] = useState<TextSession | null>(null);
+  const textFont = useEditorStore((s) => s.textFont);
+  const textLetterSpacing = useEditorStore((s) => s.textLetterSpacing);
+  const textLineSpacing = useEditorStore((s) => s.textLineSpacing);
+  const textOutline = useEditorStore((s) => s.textOutline);
+  const primaryColorSel = useEditorStore((s) => s.primaryColor);
+  const secondaryColorSel = useEditorStore((s) => s.secondaryColor);
+  const activeToolSel = useEditorStore((s) => s.activeTool);
+  const activeLayerIdSel = useEditorStore((s) => s.activeLayerId);
+  const currentFrameSel = useEditorStore((s) => s.currentFrame);
+
+  const setTextSession = (next: TextSession | null) => {
+    textRef.current = next;
+    setTextSessionState(next);
+  };
+
+  const renderTextPreview = () => {
+    const session = textRef.current;
+    pixelEngine.clearOverlay();
+    if (!session) {
+      renderOverlayOnly();
+      return;
+    }
+    const state = useEditorStore.getState();
+    const opts = {
+      font: state.textFont,
+      letterSpacing: state.textLetterSpacing,
+      lineSpacing: state.textLineSpacing,
+      outline: state.textOutline,
+    };
+    const stamp = renderTextStamp(session.text, session.x, session.y, opts);
+    const colors = resolveTextColors(state);
+    const ob = pixelEngine.overlayBuffer;
+    for (const p of stamp.outline) {
+      ob.setPixel(p.x, p.y, colors.outline[0], colors.outline[1], colors.outline[2], colors.outline[3]);
+    }
+    for (const p of stamp.fill) {
+      ob.setPixel(p.x, p.y, colors.fill[0], colors.fill[1], colors.fill[2], colors.fill[3]);
+    }
+    // Caret at the insertion point (end of text), one glyph tall.
+    const layout = layoutText(session.text, opts);
+    const info = getPixelFont(opts.font);
+    const cx = session.x + layout.caretX;
+    const cy = session.y + layout.caretY;
+    for (let dy = 0; dy < info.glyphHeight; dy++) {
+      ob.setPixel(cx, cy + dy, 255, 255, 255, 220);
+    }
+    renderOverlayOnly();
+  };
+
+  const commitText = (): boolean => {
+    const session = textRef.current;
+    if (!session) return false;
+    setTextSession(null);
+    pixelEngine.clearOverlay();
+    renderOverlayOnly();
+    if (session.text.trim().length === 0) return false;
+    const state = useEditorStore.getState();
+    const stamp = renderTextStamp(session.text, session.x, session.y, {
+      font: state.textFont,
+      letterSpacing: state.textLetterSpacing,
+      lineSpacing: state.textLineSpacing,
+      outline: state.textOutline,
+    });
+    const colors = resolveTextColors(state);
+    return commitPixelStamp("Text", session.layerId, session.frameIndex, [
+      { pixels: stamp.outline, color: colors.outline },
+      { pixels: stamp.fill, color: colors.fill },
+    ]);
+  };
+
+  const cancelText = () => {
+    if (!textRef.current) return;
+    setTextSession(null);
+    pixelEngine.clearOverlay();
+    renderOverlayOnly();
+  };
+
+  const setTextValue = (text: string) => {
+    const session = textRef.current;
+    if (!session) return;
+    setTextSession({ ...session, text });
+    renderTextPreview();
+  };
+
+  // Re-render the live preview when options/colors change, and commit when
+  // the user leaves the Text tool or moves to another layer/frame.
+  useEffect(() => {
+    if (!textRef.current) return;
+    if (activeToolSel !== "text") {
+      commitText();
+      return;
+    }
+    renderTextPreview();
+  }, [
+    textFont,
+    textLetterSpacing,
+    textLineSpacing,
+    textOutline,
+    primaryColorSel,
+    secondaryColorSel,
+    activeToolSel,
+  ]);
+  useEffect(() => {
+    if (!textRef.current) return;
+    const s = textRef.current;
+    if (s.layerId !== activeLayerIdSel || s.frameIndex !== currentFrameSel) {
+      commitText();
+    }
+  }, [activeLayerIdSel, currentFrameSel]);
 
   const sampleColorAt = (px: number, py: number, isSecondary: boolean) => {
     const state = useEditorStore.getState();
@@ -827,6 +976,11 @@ export function useDrawPointer({
     if (state.freeTransformActive) {
       pixelEngine.clearOverlay();
       renderOverlayOnly();
+      return;
+    }
+
+    if (textRef.current) {
+      renderTextPreview();
       return;
     }
 
@@ -1319,6 +1473,68 @@ export function useDrawPointer({
       } else {
         pixelEngine.history.cancelTransaction();
       }
+      return true;
+    }
+
+    if (tool === "text") {
+      if (textRef.current) commitText();
+      const session: TextSession = {
+        x: px,
+        y: py,
+        text: "",
+        layerId: activeLayer.id,
+        frameIndex: state.currentFrame,
+        id: ++textIdRef.current,
+      };
+      setTextSession(session);
+      renderTextPreview();
+      return true;
+    }
+
+    if (tool === "outline") {
+      const owner = pixelEngine.resolveCelFrame(activeLayer.id, state.currentFrame);
+      const cel = pixelEngine.getCel(activeLayer.id, owner);
+      if (!state.outlineWholeLayer && (!cel || cel.getPixel(px, py)[3] === 0)) {
+        state.setStatusMessage(
+          "Outline: click a non-transparent pixel (or enable Whole Layer)"
+        );
+        return true;
+      }
+      const outlineOpts = {
+        placement: state.outlinePlacement,
+        corners: state.outlineCorners,
+        regionConnectivity: (state.outlineRegion8 ? 8 : 4) as 4 | 8,
+        wholeLayer: state.outlineWholeLayer,
+        color: rgba,
+      };
+      applyBufferFilterAction("Outline", "cel", (buf, mask) =>
+        computeOutlineEdit(buf, px, py, outlineOpts, mask) ?? buf.clone()
+      );
+      return true;
+    }
+
+    if (tool === "colorReplace") {
+      const owner = pixelEngine.resolveCelFrame(activeLayer.id, state.currentFrame);
+      const cel = pixelEngine.getCel(activeLayer.id, owner);
+      const from: RGBA | null =
+        cel && px >= 0 && py >= 0 && px < cel.width && py < cel.height
+          ? cel.getPixel(px, py)
+          : null;
+      if (!from || from[3] === 0) {
+        state.setStatusMessage("Color Replace: click a non-transparent pixel");
+        return true;
+      }
+      const tol = state.colorReplaceTolerance;
+      const scope = state.colorReplaceScope;
+      const diag = state.colorReplaceDiagonal8;
+      applyBufferFilterAction(
+        "Color Replace",
+        scope === "frames" ? "layer" : scope === "all" ? "sprite" : "cel",
+        (buf, mask) =>
+          scope === "contiguous"
+            ? replaceColorContiguous(buf, px, py, rgba, tol, diag, mask)
+            : replaceColorGlobal(buf, from, rgba, tol, mask)
+      );
       return true;
     }
 
@@ -2582,6 +2798,10 @@ export function useDrawPointer({
 
   return {
     dragPreview,
+    textSession,
+    setTextValue,
+    commitText,
+    cancelText,
     hasActiveStroke,
     consumeSuppressContextMenu,
     updateDrawHoverOverlay,

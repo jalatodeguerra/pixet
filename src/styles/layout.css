@@ -4715,3 +4715,18 @@
 .m3d-options-row {
   justify-content: flex-start;
 }
+
+/* Text tool: invisible input that receives keystrokes while editing */
+.text-tool-input {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 5;
+}

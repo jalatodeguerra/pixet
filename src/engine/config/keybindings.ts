@@ -32,6 +32,9 @@ export const KEYBINDING_ACTIONS: KeybindingActionDef[] = [
   { id: "tool.wand", label: "Magic Wand", category: "Draw Tools" },
   { id: "tool.move", label: "Move", category: "Draw Tools" },
   { id: "tool.tileStamp", label: "Tile Stamp", category: "Draw Tools" },
+  { id: "tool.colorReplace", label: "Color Replace", category: "Draw Tools" },
+  { id: "tool.text", label: "Text", category: "Draw Tools" },
+  { id: "tool.outline", label: "Outline", category: "Draw Tools" },
 
   // Commands
   { id: "view.flipH", label: "Flip View Horizontal", category: "View" },
@@ -71,6 +74,9 @@ export const PIXET_DEFAULT_KEYBINDINGS: KeybindingMap = {
   "tool.wand": "w",
   "tool.move": "v",
   "tool.tileStamp": "t",
+  "tool.colorReplace": "r",
+  "tool.text": "a",
+  "tool.outline": "shift+a",
 
   "view.flipH": "h",
   "view.flipV": "shift+h",
@@ -109,6 +115,9 @@ export const ASEPRITE_KEYBINDINGS: KeybindingMap = {
   "tool.wand": "w",
   "tool.move": "v",
   "tool.tileStamp": "t",
+  "tool.colorReplace": "shift+r",
+  "tool.text": "a",
+  "tool.outline": "shift+a",
 
   "view.flipH": "h",
   "view.flipV": "shift+h",

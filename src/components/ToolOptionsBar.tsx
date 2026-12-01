@@ -31,6 +31,8 @@ import {
   type InkMode,
   type TransformAlgorithm,
 } from "../store/editorStore";
+import { DRAW_TOOL_BY_ID } from "./draw/drawTools";
+import { PIXEL_FONTS } from "../engine/tools/pixelFont";
 import { RigToolOptionsBar } from "./rig/RigToolOptionsBar";
 import {
   NodesToolOptionsBarAsync,
@@ -119,6 +121,35 @@ export function ToolOptionsBar() {
     activeTool === "rect" ||
     activeTool === "ellipse" ||
     activeTool === "polygon";
+  const textFont = useEditorStore((s) => s.textFont);
+  const setTextFont = useEditorStore((s) => s.setTextFont);
+  const textLetterSpacing = useEditorStore((s) => s.textLetterSpacing);
+  const setTextLetterSpacing = useEditorStore((s) => s.setTextLetterSpacing);
+  const textLineSpacing = useEditorStore((s) => s.textLineSpacing);
+  const setTextLineSpacing = useEditorStore((s) => s.setTextLineSpacing);
+  const textOutline = useEditorStore((s) => s.textOutline);
+  const toggleTextOutline = useEditorStore((s) => s.toggleTextOutline);
+  const outlinePlacement = useEditorStore((s) => s.outlinePlacement);
+  const setOutlinePlacement = useEditorStore((s) => s.setOutlinePlacement);
+  const outlineCorners = useEditorStore((s) => s.outlineCorners);
+  const toggleOutlineCorners = useEditorStore((s) => s.toggleOutlineCorners);
+  const outlineRegion8 = useEditorStore((s) => s.outlineRegion8);
+  const toggleOutlineRegion8 = useEditorStore((s) => s.toggleOutlineRegion8);
+  const outlineWholeLayer = useEditorStore((s) => s.outlineWholeLayer);
+  const toggleOutlineWholeLayer = useEditorStore(
+    (s) => s.toggleOutlineWholeLayer
+  );
+  const colorReplaceScope = useEditorStore((s) => s.colorReplaceScope);
+  const setColorReplaceScope = useEditorStore((s) => s.setColorReplaceScope);
+  const colorReplaceTolerance = useEditorStore((s) => s.colorReplaceTolerance);
+  const setColorReplaceTolerance = useEditorStore(
+    (s) => s.setColorReplaceTolerance
+  );
+  const colorReplaceDiagonal8 = useEditorStore((s) => s.colorReplaceDiagonal8);
+  const toggleColorReplaceDiagonal8 = useEditorStore(
+    (s) => s.toggleColorReplaceDiagonal8
+  );
+
   const showSelectionControls =
     hasSelection ||
     activeTool === "marquee" ||
@@ -128,7 +159,13 @@ export function ToolOptionsBar() {
     activeTool === "wand" ||
     activeTool === "move";
 
+  const isUtilityTool =
+    activeTool === "text" ||
+    activeTool === "outline" ||
+    activeTool === "colorReplace";
+
   const showSymmetry = !(
+    isUtilityTool ||
     activeTool === "eyedropper" ||
     activeTool === "marquee" ||
     activeTool === "ellipseMarquee" ||
@@ -330,12 +367,12 @@ export function ToolOptionsBar() {
           className="option-label"
           style={{ textTransform: "capitalize", fontWeight: 600, color: "var(--text-primary)" }}
         >
-          {activeTool}
+          {DRAW_TOOL_BY_ID.get(activeTool)?.label ?? activeTool}
         </span>
 
         <div className="option-divider" />
 
-        {activeTool !== "spray" && activeTool !== "gradient" && (
+        {activeTool !== "spray" && activeTool !== "gradient" && !isUtilityTool && (
           <label className="option-label">
             <span>Size</span>
             <input
@@ -589,6 +626,157 @@ export function ToolOptionsBar() {
                   ))}
                 </select>
               </label>
+            )}
+          </>
+        )}
+
+        {activeTool === "text" && (
+          <>
+            <label className="option-label">
+              <span>Font</span>
+              <select
+                className="palette-select"
+                style={{ flex: "0 0 auto", width: "auto" }}
+                value={textFont}
+                onChange={(e) =>
+                  setTextFont(e.target.value as typeof textFont)
+                }
+              >
+                {PIXEL_FONTS.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="option-label" title="Extra pixels between letters">
+              <span>Letter</span>
+              <input
+                type="range"
+                className="compact-range"
+                style={{ width: 56 }}
+                min={0}
+                max={8}
+                value={textLetterSpacing}
+                onChange={(e) => setTextLetterSpacing(Number(e.target.value))}
+              />
+              <span className="mono-value">{textLetterSpacing}</span>
+            </label>
+            <label className="option-label" title="Extra pixels between lines">
+              <span>Line</span>
+              <input
+                type="range"
+                className="compact-range"
+                style={{ width: 56 }}
+                min={0}
+                max={16}
+                value={textLineSpacing}
+                onChange={(e) => setTextLineSpacing(Number(e.target.value))}
+              />
+              <span className="mono-value">{textLineSpacing}</span>
+            </label>
+            <button
+              type="button"
+              className={`toggle-chip ${textOutline ? "active" : ""}`}
+              onClick={toggleTextOutline}
+              title="1px outline in the secondary color"
+            >
+              <span>Outline</span>
+            </button>
+            <span className="mode-hint">
+              Click to place, type, Esc or click away to commit
+            </span>
+          </>
+        )}
+
+        {activeTool === "outline" && (
+          <>
+            <label className="option-label">
+              <span>Place</span>
+              <select
+                className="palette-select"
+                style={{ flex: "0 0 auto", width: "auto" }}
+                value={outlinePlacement}
+                onChange={(e) =>
+                  setOutlinePlacement(e.target.value as typeof outlinePlacement)
+                }
+              >
+                <option value="outside">Outside</option>
+                <option value="inside">Inside</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              className={`toggle-chip ${outlineCorners ? "active" : ""}`}
+              onClick={toggleOutlineCorners}
+              title="Corners on: 8-connected outline including diagonals. Off: 4-connected."
+            >
+              <span>Corners</span>
+            </button>
+            <button
+              type="button"
+              className={`toggle-chip ${outlineRegion8 ? "active" : ""}`}
+              onClick={toggleOutlineRegion8}
+              title="Treat diagonally touching pixels as one region"
+              disabled={outlineWholeLayer}
+            >
+              <span>8-Way Region</span>
+            </button>
+            <button
+              type="button"
+              className={`toggle-chip ${outlineWholeLayer ? "active" : ""}`}
+              onClick={toggleOutlineWholeLayer}
+              title="Outline every non-transparent pixel on the layer"
+            >
+              <span>Whole Layer</span>
+            </button>
+          </>
+        )}
+
+        {activeTool === "colorReplace" && (
+          <>
+            <label className="option-label">
+              <span>Scope</span>
+              <select
+                className="palette-select"
+                style={{ flex: "0 0 auto", width: "auto" }}
+                value={colorReplaceScope}
+                onChange={(e) =>
+                  setColorReplaceScope(
+                    e.target.value as typeof colorReplaceScope
+                  )
+                }
+              >
+                <option value="contiguous">Contiguous</option>
+                <option value="layer">Layer</option>
+                <option value="frames">All frames of layer</option>
+                <option value="all">All layers &amp; frames</option>
+              </select>
+            </label>
+            <label className="option-label">
+              <span>Tol</span>
+              <input
+                type="range"
+                className="compact-range"
+                style={{ width: 56 }}
+                min={0}
+                max={255}
+                value={colorReplaceTolerance}
+                onChange={(e) =>
+                  setColorReplaceTolerance(Number(e.target.value))
+                }
+              />
+              <span className="mono-value">{colorReplaceTolerance}</span>
+            </label>
+            {colorReplaceScope === "contiguous" && (
+              <button
+                type="button"
+                className={`toggle-chip ${colorReplaceDiagonal8 ? "active" : ""}`}
+                onClick={toggleColorReplaceDiagonal8}
+                title="Include diagonal neighbors"
+              >
+                <span>8-Way</span>
+              </button>
             )}
           </>
         )}
