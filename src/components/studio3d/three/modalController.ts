@@ -44,7 +44,14 @@ import {
   type ModalViewBasis,
   type ResolvedModalOp,
 } from "../../../engine/model3d/modalTransform";
+import { visibleMesh } from "../../../engine/model3d/editMode";
+import { usedVertexSet } from "../../../engine/model3d/meshSelect";
+import {
+  clearLastOperation,
+  recordLastOperation,
+} from "../../../engine/model3d/lastOperation";
 import type {
+  Model3DSceneSnapshot,
   ModelNode,
   PolyMeshData,
   SelectionGranularity,
@@ -93,6 +100,8 @@ interface ScalarTarget {
   baseVertices: number[];
   baseEdges: Array<[number, number]>;
   baseFaces: string[];
+  /** Last value applied by the live drag (recorded for the Last Operation panel). */
+  lastValue: number;
   /** Applies the value, mutating the engine's node mesh + selection. */
   apply(value: number): void;
 }
@@ -458,6 +467,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       baseVertices: [...(engine.selectedVertices[node.id] ?? [])],
       baseEdges: (engine.selectedEdges[node.id] ?? []).map(([a, b]) => [a, b] as [number, number]),
       baseFaces: [...(engine.selectedFaces[node.id] ?? [])],
+      lastValue: 0,
       apply,
     };
   }
@@ -592,7 +602,76 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     if (!s) return;
     this.endSession();
     const label = modalLabel(s.kind);
-    commitModel3DUndoStep(s.beforeSnap, label);
+    const changed = commitModel3DUndoStep(s.beforeSnap, label);
+    if (changed) this.recordLastOp(s, label);
+    else clearLastOperation();
+  }
+
+  /** Feeds the Last Operation panel after a confirmed extrude / inset / bevel. */
+  private recordLastOp(s: ModalSession, label: string): void {
+    if (s.kind !== "extrude" && s.kind !== "inset" && s.kind !== "bevel") {
+      clearLastOperation();
+      return;
+    }
+    const engine = pixelEngine.model3d;
+    const nodeId = s.scalar?.nodeId ?? s.edit?.nodeId;
+    if (!nodeId) return;
+    let before: Model3DSceneSnapshot;
+    try {
+      before = JSON.parse(s.beforeSnap) as Model3DSceneSnapshot;
+    } catch {
+      return;
+    }
+    const selection = {
+      vertices: [...(before.selectedVertices?.[nodeId] ?? [])],
+      edges: (before.selectedEdges?.[nodeId] ?? []).map(([a, b]): [number, number] => [a, b]),
+      faces: [...(before.selectedFaces?.[nodeId] ?? [])],
+    };
+    let params: Record<string, number>;
+    if (s.kind === "extrude") {
+      const node = engine.getNode(nodeId);
+      const base = s.edit?.baseMesh;
+      if (!node?.mesh || !base || !s.edit) return;
+      const faceIds = new Set(engine.selectedFaces[nodeId] ?? []);
+      let nx = 0;
+      let ny = 0;
+      let nz = 0;
+      for (const f of base.faces) {
+        if (!faceIds.has(f.id)) continue;
+        const n = computeFaceNormal(base.vertices, f);
+        nx += n[0];
+        ny += n[1];
+        nz += n[2];
+      }
+      const len = Math.hypot(nx, ny, nz);
+      if (len < 1e-9 || s.edit.vertexIndices.length === 0) return;
+      let dx = 0;
+      let dy = 0;
+      let dz = 0;
+      for (const vi of s.edit.vertexIndices) {
+        const a = base.vertices[vi];
+        const b = node.mesh.vertices[vi];
+        if (!a || !b) continue;
+        dx += b[0] - a[0];
+        dy += b[1] - a[1];
+        dz += b[2] - a[2];
+      }
+      const cnt = s.edit.vertexIndices.length;
+      params = { distance: (dx * nx + dy * ny + dz * nz) / (len * cnt) };
+    } else if (s.kind === "inset") {
+      params = { thickness: s.scalar?.lastValue ?? 0, depth: 0 };
+    } else {
+      params = { width: s.scalar?.lastValue ?? 0 };
+    }
+    for (const k of Object.keys(params)) params[k] = Math.round(params[k] * 1000) / 1000;
+    recordLastOperation({
+      kind: s.kind,
+      nodeId,
+      params,
+      label,
+      granularity: before.selectionGranularity,
+      selection,
+    });
   }
 
   cancelSession(): void {
@@ -646,6 +725,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
         worldPerPixel: this.viewBasis(s.pivotWorld).worldPerPixel,
       });
       sc.apply(value);
+      sc.lastValue = value;
       const node = engine.getNode(sc.nodeId);
       if (node) this.refreshGeometry(sc.nodeObj, node);
       this.ctx.setHud(
@@ -1006,14 +1086,17 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     const { node } = target;
     if (!node.mesh) return;
     const { vertices } = collectSelectedSubObjectPositions(node, target.obj, this.ppu());
-    const projected = vertices.map((v) => this.project(v));
+    const vis = visibleMesh(node);
+    const usedVerts = vis !== node.mesh ? usedVertexSet(vis) : null;
+    // Vertices only used by hidden faces cannot be box-selected.
+    const projected = vertices.map((v, i) => (!usedVerts || usedVerts.has(i) ? this.project(v) : null));
     let count = 0;
     if (gran === "vertex") {
       const hits = selectVerticesInRect(projected, rect);
       engine.selectedVertices[node.id] = combineSelection(engine.selectedVertices[node.id] ?? [], hits, mode);
       count = hits.length;
     } else if (gran === "edge") {
-      const hits = selectEdgesInRect(projected, collectUniqueEdges(node.mesh), rect);
+      const hits = selectEdgesInRect(projected, collectUniqueEdges(vis), rect);
       engine.selectedEdges[node.id] = combineSelection(
         engine.selectedEdges[node.id] ?? [],
         hits,
@@ -1022,7 +1105,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       );
       count = hits.length;
     } else {
-      const hits = selectFacesInRect(projected, node.mesh.faces, rect);
+      const hits = selectFacesInRect(projected, vis.faces, rect);
       engine.selectedFaces[node.id] = combineSelection(engine.selectedFaces[node.id] ?? [], hits, mode);
       count = hits.length;
     }

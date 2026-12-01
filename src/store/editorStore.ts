@@ -705,6 +705,8 @@ interface EditorState {
   customGridOffsetY: number;
   referenceImage: ReferenceImageState | null;
   commandPaletteOpen: boolean;
+  /** Restricts the palette to one command group (F3 operator search); null = every command. */
+  commandPaletteFilter: string | null;
   keybindings: KeybindingMap;
   keybindingsModalOpen: boolean;
   activeTileId: number;
@@ -989,7 +991,7 @@ interface EditorState {
   setCustomGridOffset: (ox: number, oy: number) => void;
   setReferenceImage: (img: ReferenceImageState | null) => void;
   updateReferenceImage: (patch: Partial<ReferenceImageState>) => void;
-  setCommandPaletteOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean, filter?: string | null) => void;
   setKeybinding: (actionId: string, chord: string) => void;
   applyKeybindingPreset: (preset: KeybindingPreset) => void;
   importKeybindingsJson: (json: string) => boolean;
@@ -1434,6 +1436,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   customGridOffsetY: 0,
   referenceImage: null,
   commandPaletteOpen: false,
+  commandPaletteFilter: null,
   keybindings: loadInitialKeybindings(),
   keybindingsModalOpen: false,
   activeTileId: 1,
@@ -1842,7 +1845,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         ? { referenceImage: { ...s.referenceImage, ...patch } }
         : s
     ),
-  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  setCommandPaletteOpen: (commandPaletteOpen, filter = null) =>
+    set({ commandPaletteOpen, commandPaletteFilter: commandPaletteOpen ? filter : null }),
   setKeybinding: (actionId, chord) =>
     set((s) => {
       const normalized = chord.trim() === "" ? "" : normalizeChordString(chord);

@@ -40,6 +40,7 @@ import { useEditorStore, type WorkspaceMode } from "../../store/editorStore";
 import { RIG_TOOL_DEFS, rigToolDisabledReason } from "../rig/rigTools";
 import { TILE_TOOLS } from "../tiles/tileTools";
 import { buildPaletteCommands } from "./paletteCommands";
+import { MODEL_OPERATORS, isOperatorAvailable } from "../studio3d/modelOperators";
 
 /** Current workspace/sub-mode as the registry sees it. */
 export function currentCommandContext(): CommandContext {
@@ -397,6 +398,20 @@ function studio3dCommands(): CommandDef[] {
   }));
 }
 
+/** Edit / Object Mode operators (also reachable with F3 via the filtered palette). */
+function modelOperatorCommands(): CommandDef[] {
+  return MODEL_OPERATORS.map((op) => ({
+    id: `model3d.op.${op.id}`,
+    title: op.title,
+    category: op.category,
+    scope: "studio3d" as const,
+    hint: op.shortcut,
+    keywords: ["mesh", "model", "operator", ...(op.keywords ?? [])],
+    when: () => isOperatorAvailable(op),
+    run: op.run,
+  }));
+}
+
 let registered = false;
 
 /** Fills the process-wide registry once (idempotent). */
@@ -410,6 +425,7 @@ export function ensureCommandsRegistered(): void {
     ...tilesCommands(),
     ...nodesCommands(),
     ...studio3dCommands(),
+    ...modelOperatorCommands(),
   ]);
 }
 

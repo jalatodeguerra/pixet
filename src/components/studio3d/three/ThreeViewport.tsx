@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { ViewportHeader } from "../ViewportHeader";
+import { LastOperationPanel } from "../LastOperationPanel";
 import { collectUniqueEdges, edgeKey, type ScreenRect } from "../../../engine/model3d/boxSelect";
 import {
   EDGE_PICK_RADIUS_PX,
@@ -13,7 +14,17 @@ import {
   toggleInList,
   type MaybeScreenPoint,
 } from "../../../engine/model3d/pickSubElements";
-import { describeSelectionCount } from "../../../engine/model3d/editMode";
+import {
+  describeSelectionCount,
+  selectLinkedFrom,
+  visibleMesh,
+} from "../../../engine/model3d/editMode";
+import {
+  shortestEdgePath,
+  shortestFacePath,
+  shortestVertexPath,
+  usedVertexSet,
+} from "../../../engine/model3d/meshSelect";
 import { pixelEngine } from "../../../engine/document/PixelEngine";
 import { spriteSourceSignature } from "../spriteObjects";
 import { syncHistoryAndCelState } from "../../../engine/document/historyActions";
@@ -55,7 +66,7 @@ import type {
 } from "../../../engine/model3d/types";
 import { useEditorStore } from "../../../store/editorStore";
 import { ModalOperatorController } from "./modalController";
-import { registerModalBridge } from "./modalBridge";
+import { registerEditBridge, registerModalBridge } from "./modalBridge";
 import { Paint3DStrokeController } from "./paintRaycaster";
 import { RetroMaterialCache, type MaterialTextureInfo } from "./retroMaterials";
 import {
@@ -228,7 +239,10 @@ function buildSubObjectOverlay(
 
   const darkEdges: number[] = [];
   const hotEdges: number[] = [];
-  for (const [a, b] of collectUniqueEdges(node.mesh)) {
+  const visMesh = visibleMesh(node);
+  const hasHidden = visMesh !== node.mesh;
+  const usedVerts = hasHidden ? usedVertexSet(visMesh) : null;
+  for (const [a, b] of collectUniqueEdges(visMesh)) {
     const va = vertices[a];
     const vb = vertices[b];
     if (!va || !vb) continue;
@@ -237,6 +251,7 @@ function buildSubObjectOverlay(
   const darkVerts: number[] = [];
   const hotVerts: number[] = [];
   for (let vi = 0; vi < vertices.length; vi++) {
+    if (usedVerts && !usedVerts.has(vi)) continue;
     const v = vertices[vi];
     (isVertSel(vi) ? hotVerts : darkVerts).push(v.x, v.y, v.z);
   }
@@ -298,6 +313,11 @@ function buildSubObjectOverlay(
 
   return overlay;
 }
+
+type EditPick =
+  | { kind: "vertex"; v: number }
+  | { kind: "edge"; e: [number, number] }
+  | { kind: "face"; id: string };
 
 function pointToSegmentDistSq(
   p: THREE.Vector3,
@@ -665,6 +685,8 @@ export function ThreeViewport() {
   const [modalHud, setModalHud] = useState<string | null>(null);
   const [boxRect, setBoxRect] = useState<ScreenRect | null>(null);
   const modalControllerRef = useRef<ModalOperatorController | null>(null);
+  const lastPointerRef = useRef<[number, number] | null>(null);
+  const selectLinkedRef = useRef<() => string | null>(() => null);
 
   // Three.js scene objects owned by this component
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -824,8 +846,20 @@ export function ThreeViewport() {
       ) {
         return;
       }
-      if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const framePad = e.code === "NumpadDecimal" && !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (
+        framePad ||
+        (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey)
+      ) {
         const st = useEditorStore.getState();
+        // F is Fill in Model Edit Mode (Blender); framing stays on Numpad . there.
+        if (
+          !framePad &&
+          st.studio3d.subMode === "model" &&
+          pixelEngine.model3d.selectionGranularity !== "object"
+        ) {
+          return;
+        }
         if (
           st.workspaceMode === "studio3d" &&
           st.studio3d.workspaceKind === "lowpoly3d" &&
@@ -1369,6 +1403,12 @@ export function ThreeViewport() {
     };
   }, [rebuildSubObjectOverlay]);
 
+  // L (select linked under the cursor) needs the camera + raycaster, so it goes through the bridge too.
+  useEffect(
+    () => registerEditBridge({ selectLinkedAtCursor: () => selectLinkedRef.current() }),
+    []
+  );
+
   // Adjust OrbitControls mouse button bindings so Paint/Tile left-drag doesn't rotate camera (Alt+Left, Middle, Right still work)
   useEffect(() => {
     const orbit = orbitRef.current;
@@ -1879,6 +1919,7 @@ export function ThreeViewport() {
   // Pointer interactions: Paint strokes, Tile cursor snap & stamp, or Object/Sub-object picking
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     modalControllerRef.current?.trackPointer(e.clientX, e.clientY);
+    lastPointerRef.current = [e.clientX, e.clientY];
     const orbit = orbitRef.current;
     // Alt+Left-drag always orbits camera cleanly in Paint/Tile sub-modes
     if (
@@ -1969,6 +2010,7 @@ export function ThreeViewport() {
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     modalControllerRef.current?.trackPointer(e.clientX, e.clientY);
+    lastPointerRef.current = [e.clientX, e.clientY];
     const host = stageRef.current;
     const cam = activeCameraRef.current;
     if (!host || !cam) return;
@@ -2026,30 +2068,25 @@ export function ThreeViewport() {
   };
 
   /**
-   * Blender-style Edit Mode click on the active mesh: screen-space nearest vertex /
-   * edge (occlusion-tested), face-ray for faces. Shift toggles, plain click replaces,
-   * clicking empty space clears the element selection but keeps the node in Edit Mode.
+   * Screen-space pick of the element under the cursor in the current granularity:
+   * nearest vertex / edge (occlusion-tested), face-ray for faces. Hidden faces are
+   * excluded. Shared by clicks (plain / Shift / Ctrl path / Alt loop) and the L key.
    */
-  const applyEditModeClick = (
-    e: React.PointerEvent<HTMLDivElement>,
+  const pickEditElement = (
+    clientX: number,
+    clientY: number,
     node: ModelNode & { mesh: PolyMeshData },
     obj: THREE.Object3D,
     cam: THREE.Camera,
     rect: DOMRect,
     hits: THREE.Intersection[]
-  ): boolean => {
+  ): EditPick | null => {
     const engine = pixelEngine.model3d;
     const granularity = engine.selectionGranularity;
     const ppu = Math.max(1, engine.pixelsPerUnit);
-    const cx = e.clientX - rect.left;
-    const cy = e.clientY - rect.top;
-    const { vertices } = collectSelectedSubObjectPositions(node, obj, ppu);
-
-    const clearAll = () => {
-      engine.selectedVertices[node.id] = [];
-      engine.selectedEdges[node.id] = [];
-      engine.selectedFaces[node.id] = [];
-    };
+    const cx = clientX - rect.left;
+    const cy = clientY - rect.top;
+    const vis = visibleMesh(node);
 
     if (granularity === "face") {
       const hit = hits[0];
@@ -2065,15 +2102,10 @@ export function ThreeViewport() {
       const faceId = usable
         ? ud!.faceIds[ud!.triToFaceIndex[hit.faceIndex as number]]
         : undefined;
-      if (faceId === undefined) {
-        if (!e.shiftKey) clearAll();
-        return true;
-      }
-      const prev = engine.selectedFaces[node.id] ?? [];
-      engine.selectedFaces[node.id] = e.shiftKey ? toggleInList(prev, faceId) : [faceId];
-      return true;
+      return faceId === undefined ? null : { kind: "face", id: faceId };
     }
 
+    const { vertices } = collectSelectedSubObjectPositions(node, obj, ppu);
     const projected: MaybeScreenPoint[] = vertices.map((v) => {
       const p = v.clone().project(cam);
       if (p.z < -1 || p.z > 1) return null;
@@ -2094,24 +2126,18 @@ export function ThreeViewport() {
     };
 
     if (granularity === "vertex") {
+      const used = usedVertexSet(vis);
       const idx = pickNearestVertex(
         projected,
         cx,
         cy,
         VERTEX_PICK_RADIUS_PX,
-        (i) => worldPointVisible(vertices[i])
+        (i) => used.has(i) && worldPointVisible(vertices[i])
       );
-      if (idx < 0) {
-        if (!e.shiftKey) clearAll();
-        return true;
-      }
-      const prev = engine.selectedVertices[node.id] ?? [];
-      engine.selectedVertices[node.id] = e.shiftKey ? toggleInList(prev, idx) : [idx];
-      return true;
+      return idx < 0 ? null : { kind: "vertex", v: idx };
     }
 
-    // edge
-    const edges = collectUniqueEdges(node.mesh);
+    const edges = collectUniqueEdges(vis);
     const idx = pickNearestSegment(
       projected,
       edges,
@@ -2124,17 +2150,79 @@ export function ThreeViewport() {
         return worldPointVisible(mid);
       }
     );
-    if (idx < 0) {
-      if (!e.shiftKey) clearAll();
+    return idx < 0 ? null : { kind: "edge", e: edges[idx] };
+  };
+
+  /**
+   * Blender-style Edit Mode click on the active mesh. Shift toggles, Ctrl selects the
+   * shortest path from the active (last selected) element, Alt on an edge selects its
+   * loop, a plain click replaces; clicking empty space clears the element selection
+   * but keeps the node in Edit Mode.
+   */
+  const applyEditModeClick = (
+    e: React.PointerEvent<HTMLDivElement>,
+    node: ModelNode & { mesh: PolyMeshData },
+    obj: THREE.Object3D,
+    cam: THREE.Camera,
+    rect: DOMRect,
+    hits: THREE.Intersection[]
+  ): boolean => {
+    const engine = pixelEngine.model3d;
+    const vis = visibleMesh(node);
+    const ctrl = e.ctrlKey || e.metaKey;
+    const pick = pickEditElement(e.clientX, e.clientY, node, obj, cam, rect, hits);
+    if (!pick) {
+      if (!e.shiftKey && !ctrl) {
+        engine.selectedVertices[node.id] = [];
+        engine.selectedEdges[node.id] = [];
+        engine.selectedFaces[node.id] = [];
+      }
       return true;
     }
-    const picked = edges[idx];
-    const group: Array<[number, number]> = e.altKey
-      ? selectEdgeLoop(node.mesh, picked)
-      : [picked];
+
+    if (pick.kind === "face") {
+      const prev = engine.selectedFaces[node.id] ?? [];
+      const anchor = prev[prev.length - 1];
+      if (ctrl && anchor !== undefined) {
+        const path = shortestFacePath(vis, anchor, pick.id);
+        engine.selectedFaces[node.id] = path
+          ? [...prev, ...path.filter((id) => !prev.includes(id))]
+          : [...prev, pick.id];
+        if (!path) useEditorStore.getState().setStatusMessage("No connected path to that face");
+      } else {
+        engine.selectedFaces[node.id] = e.shiftKey ? toggleInList(prev, pick.id) : [pick.id];
+      }
+      return true;
+    }
+
+    if (pick.kind === "vertex") {
+      const prev = engine.selectedVertices[node.id] ?? [];
+      const anchor = prev[prev.length - 1];
+      if (ctrl && anchor !== undefined) {
+        const path = shortestVertexPath(vis, anchor, pick.v);
+        engine.selectedVertices[node.id] = path
+          ? [...prev, ...path.filter((v) => !prev.includes(v))]
+          : [...prev, pick.v];
+        if (!path) useEditorStore.getState().setStatusMessage("No connected path to that vertex");
+      } else {
+        engine.selectedVertices[node.id] = e.shiftKey ? toggleInList(prev, pick.v) : [pick.v];
+      }
+      return true;
+    }
+
+    const picked = pick.e;
     const prev = engine.selectedEdges[node.id] ?? [];
     const has = (list: ReadonlyArray<readonly [number, number]>, ed: readonly [number, number]) =>
       list.some(([a, b]) => edgeKey(a, b) === edgeKey(ed[0], ed[1]));
+    const anchor = prev[prev.length - 1];
+    if (ctrl && anchor) {
+      const path = shortestEdgePath(vis, anchor, picked);
+      if (!path) useEditorStore.getState().setStatusMessage("No connected path to that edge");
+      const add = path ?? [picked];
+      engine.selectedEdges[node.id] = [...prev, ...add.filter((ed) => !has(prev, ed))];
+      return true;
+    }
+    const group: Array<[number, number]> = e.altKey ? selectEdgeLoop(vis, picked) : [picked];
     if (e.shiftKey) {
       const allIn = group.every((ed) => has(prev, ed));
       engine.selectedEdges[node.id] = allIn
@@ -2145,6 +2233,48 @@ export function ThreeViewport() {
     }
     return true;
   };
+
+  /** L: select everything linked to the element under the cursor. */
+  const selectLinkedUnderCursor = (): string | null => {
+    const engine = pixelEngine.model3d;
+    const host = stageRef.current;
+    const cam = activeCameraRef.current;
+    const p = lastPointerRef.current;
+    const node = engine.activeNodeId ? engine.getNode(engine.activeNodeId) : undefined;
+    const obj = node ? nodeObjectByIdRef.current.get(node.id) : undefined;
+    if (!host || !cam || !node || node.kind !== "mesh" || !node.mesh || !obj || node.locked) {
+      return "Select a mesh in Edit Mode first";
+    }
+    if (!p) return "Move the cursor over the mesh and press L";
+    const rect = host.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((p[0] - rect.left) / rect.width) * 2 - 1,
+      -((p[1] - rect.top) / rect.height) * 2 + 1
+    );
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(ndc, cam);
+    const hits = raycaster.intersectObjects(pickableMeshesRef.current, false);
+    const pick = pickEditElement(
+      p[0],
+      p[1],
+      node as ModelNode & { mesh: PolyMeshData },
+      obj,
+      cam,
+      rect,
+      hits
+    );
+    if (!pick) return "No element under the cursor — hover the mesh, or use Ctrl+L";
+    const seed = { vertices: [] as number[], edges: [] as Array<[number, number]>, faces: [] as string[] };
+    if (pick.kind === "vertex") seed.vertices.push(pick.v);
+    else if (pick.kind === "edge") seed.edges.push(pick.e);
+    else seed.faces.push(pick.id);
+    const n = selectLinkedFrom(seed);
+    useEditorStore.getState().setStatusMessage(`Selected ${n} linked element(s)`);
+    bumpModel3DVersion();
+    return null;
+  };
+
+  selectLinkedRef.current = selectLinkedUnderCursor;
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const orbit = orbitRef.current;
@@ -2380,6 +2510,8 @@ export function ThreeViewport() {
         selectionLabel={describeSelectionCount()}
         onFrame={frameSelectionOrScene}
       />
+
+      {studio3d.subMode === "model" && <LastOperationPanel />}
 
       {modalHud && (
         <div className="m3d-modal-hint" role="status" data-testid="m3d-modal-hint">

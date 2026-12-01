@@ -1232,8 +1232,8 @@ export function Model3DSidebar() {
 <PropSection id="model-edit-mode" title="Edit Mode" badge={engine.selectionGranularity}>
           <span className="mode-hint">
             {engine.selectionGranularity === "object"
-              ? "Object Mode — Tab enters Edit Mode. G / R / S grab, rotate, scale; B box select."
-              : "Edit Mode — 1/2/3 vertex/edge/face · G/R/S transform · E extrude · I inset · Ctrl+B bevel · Ctrl+R loop cut · M merge · A all · X delete · Tab exits."}
+              ? "Object Mode — Tab enters Edit Mode. G / R / S grab, rotate, scale; B box select; Shift+D duplicate; Ctrl+J join; F3 search."
+              : "Edit Mode — 1/2/3 vertex/edge/face · G/R/S transform · E extrude · I inset · Ctrl+B bevel · Ctrl+R loop cut · M merge · F fill · P separate · Shift+D duplicate · H hide (Shift+H unselected, Alt+H reveal) · L / Ctrl+L select linked · Ctrl+Numpad +/- grow/shrink · Ctrl+click path · A all · X delete · F3 search · Tab exits."}
           </span>
 </PropSection>)}
 {activeTab === "data" && studio3d.subMode === "model" && (
@@ -1535,7 +1535,7 @@ export function Model3DSidebar() {
                 <button
                   type="button"
                   className="m3d-btn-compact"
-                  title="Fill 3-4 vertices or bridge 2 edges (Shift+F)"
+                  title="Fill 3-4 vertices or bridge 2 edges (F)"
                   disabled={
                     engine.selectionGranularity === "vertex"
                       ? (engine.selectedVertices[activeNode.id]?.length ?? 0) < 3
@@ -1572,12 +1572,12 @@ export function Model3DSidebar() {
                     );
                   }}
                 >
-                  Fill / Bridge (Shift+F)
+                  Fill / Bridge (F)
                 </button>
                 <button
                   type="button"
                   className="m3d-btn-compact"
-                  title="Expand edge selection along quad loop (or Alt+Click edge)"
+                  title="Expand edge selection along quad loop (or Alt+Click edge); Ctrl+Click selects a shortest path"
                   disabled={
                     engine.selectionGranularity !== "edge" ||
                     (engine.selectedEdges[activeNode.id]?.length ?? 0) === 0
@@ -1639,7 +1639,7 @@ export function Model3DSidebar() {
                 <button
                   type="button"
                   className="m3d-btn-compact"
-                  title="Separate selected faces into a new sibling mesh node"
+                  title="Separate selected faces into a new sibling mesh node (P)"
                   disabled={(engine.selectedFaces[activeNode.id]?.length ?? 0) === 0}
                   onClick={() => {
                     const nodeId = activeNode.id;
@@ -1665,7 +1665,7 @@ export function Model3DSidebar() {
                 <button
                   type="button"
                   className="m3d-btn-compact"
-                  title="Join 2+ selected mesh/cuboid nodes into active node"
+                  title="Join 2+ selected mesh/cuboid nodes into active node (Ctrl+J in Object Mode)"
                   disabled={engine.selectedNodeIds.length < 2}
                   onClick={() => {
                     const selIds = [...engine.selectedNodeIds];

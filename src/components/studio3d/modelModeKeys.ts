@@ -1,21 +1,30 @@
 import {
   deselectAllElements,
+  fillOrBridgeSelectedElements,
+  growOrShrinkSelection,
+  hideSelectedElements,
   invertElementSelection,
   isEditMode,
+  joinSelectedObjects,
   loopCutOrSubdivide,
   mergeSelectedAtCenter,
+  revealHiddenElements,
   selectAllElements,
+  selectLinkedFromSelection,
+  separateSelectedElements,
   setEditGranularity,
   toggleEditMode,
   deleteSelectedMeshElements,
   type EditGranularity,
 } from "../../engine/model3d/editMode";
 import { useEditorStore } from "../../store/editorStore";
+import { requestBoxSelect, type ModalRequestKind } from "./three/modalBridge";
 import {
-  requestBoxSelect,
-  requestModal,
-  type ModalRequestKind,
-} from "./three/modalBridge";
+  duplicateAndGrab,
+  openOperatorSearch,
+  startLinkedAtCursor,
+  startModelModal,
+} from "./modelOperators";
 
 const DIGIT_GRANULARITY: Record<string, EditGranularity> = {
   "1": "vertex",
@@ -28,8 +37,7 @@ function say(message: string): void {
 }
 
 function start(kind: ModalRequestKind): void {
-  const reason = requestModal(kind);
-  if (reason) say(reason);
+  startModelModal(kind);
 }
 
 /**
@@ -42,11 +50,27 @@ function start(kind: ModalRequestKind): void {
  *   E / I         extrude / inset faces         Ctrl+B      bevel
  *   Ctrl+R        loop cut / subdivide          M           merge at center
  *   A / Alt+A     select all / none             Ctrl+I      invert selection
- *   X             delete elements
+ *   X             delete elements               F           fill / bridge
+ *   P             separate selection            Ctrl+J      join objects (Object Mode)
+ *   Shift+D       duplicate + grab (Esc keeps the duplicate; Object Mode duplicates objects)
+ *   H / Shift+H   hide selected / unselected    Alt+H       reveal hidden
+ *   L             select linked under cursor    Ctrl+L      select linked from selection
+ *   Ctrl+Numpad+  grow selection                Ctrl+Numpad-  shrink selection
+ *   F3            operator search (Edit / Object Mode operators, Enter runs)
+ *
+ * Mouse (Edit Mode): click selects, Shift+click toggles, Ctrl+click selects the shortest
+ * path from the active element, Alt+click on an edge selects its loop.
+ * Ctrl+= / Ctrl+- stay app zoom, so grow / shrink are numpad-only.
  */
 export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
   const ctrl = e.ctrlKey || e.metaKey;
   const edit = isEditMode();
+
+  if (e.key === "F3" && !ctrl && !e.altKey && !e.shiftKey) {
+    e.preventDefault();
+    if (!e.repeat) openOperatorSearch();
+    return true;
+  }
 
   if (e.key === "Tab" && !ctrl && !e.altKey && !e.shiftKey) {
     e.preventDefault();
@@ -61,11 +85,47 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
     return true;
   }
 
+  // Alt+H reveals hidden geometry (e.code: Alt composes a different e.key on some layouts).
+  if (e.altKey && !ctrl && !e.shiftKey && e.code === "KeyH" && edit) {
+    e.preventDefault();
+    if (!e.repeat) revealHiddenElements();
+    return true;
+  }
+
+  if (e.shiftKey && !ctrl && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === "d") {
+      e.preventDefault();
+      if (!e.repeat) duplicateAndGrab();
+      return true;
+    }
+    if (k === "h" && edit) {
+      e.preventDefault();
+      if (!e.repeat) hideSelectedElements(true);
+      return true;
+    }
+    return false;
+  }
+
   if (e.altKey || e.shiftKey) return false;
 
   const key = e.key.toLowerCase();
 
+  if (ctrl && (e.code === "NumpadAdd" || e.code === "NumpadSubtract")) {
+    e.preventDefault(); // also stops the browser zoom
+    if (edit && !e.repeat) growOrShrinkSelection(e.code === "NumpadAdd" ? 1 : -1);
+    return true;
+  }
+
   if (ctrl) {
+    if (key === "j") {
+      e.preventDefault(); // browsers open Downloads on Ctrl+J
+      if (!e.repeat) {
+        if (edit) say("Join works in Object Mode — press Tab first");
+        else joinSelectedObjects();
+      }
+      return true;
+    }
     if (!edit) {
       // Ctrl+R is loop cut in Edit Mode; in Object Mode swallow it so muscle memory
       // never reloads the page.
@@ -89,6 +149,11 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
     if (key === "i") {
       e.preventDefault();
       if (!e.repeat) invertElementSelection();
+      return true;
+    }
+    if (key === "l") {
+      e.preventDefault();
+      if (!e.repeat) selectLinkedFromSelection();
       return true;
     }
     return false;
@@ -133,7 +198,7 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
 
   if (!edit) {
     // E / I / M / X only act on geometry; in Object Mode they must not trigger gizmo or Draw shortcuts.
-    if (key === "e" || key === "i" || key === "m" || key === "x") {
+    if (key === "e" || key === "i" || key === "m" || key === "x" || key === "f" || key === "p" || key === "h" || key === "l") {
       e.preventDefault();
       return true;
     }
@@ -156,6 +221,22 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
     case "x":
       e.preventDefault();
       if (!e.repeat && !deleteSelectedMeshElements()) say("Nothing selected to delete");
+      return true;
+    case "f":
+      e.preventDefault();
+      if (!e.repeat) fillOrBridgeSelectedElements();
+      return true;
+    case "p":
+      e.preventDefault();
+      if (!e.repeat) separateSelectedElements();
+      return true;
+    case "h":
+      e.preventDefault();
+      if (!e.repeat) hideSelectedElements(false);
+      return true;
+    case "l":
+      e.preventDefault();
+      if (!e.repeat) startLinkedAtCursor();
       return true;
     default:
       return false;

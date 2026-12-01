@@ -6,6 +6,7 @@ import {
   type CommandEntry,
 } from "../engine/tools/commandMatcher";
 import { useEditorStore } from "../store/editorStore";
+import { MODEL_OPERATOR_CATEGORIES } from "./studio3d/modelOperators";
 import {
   currentCommandContext,
   ensureCommandsRegistered,
@@ -20,13 +21,18 @@ type PaletteRow =
   | { kind: "item"; cmd: ActionCommandEntry; index: number };
 
 /** Commands usable in the current workspace (plus global ones), with chords. */
-function collectCommands(): ActionCommandEntry[] {
+function collectCommands(filter: string | null): ActionCommandEntry[] {
   ensureCommandsRegistered();
   const ctx = currentCommandContext();
   const overrides = useEditorStore.getState().keybindings;
   return commandRegistry
     .forContext(ctx)
     .filter((c: CommandDef) => commandRegistry.isEnabled(c))
+    .filter(
+      (c: CommandDef) =>
+        filter !== "model3d-operators" ||
+        (MODEL_OPERATOR_CATEGORIES as readonly string[]).includes(c.category)
+    )
     .map((c) => ({
       id: c.id,
       label: c.title,
@@ -43,6 +49,8 @@ export function CommandPalette() {
   const workspaceMode = useEditorStore((s) => s.workspaceMode);
   const tilesMode = useEditorStore((s) => s.tilesMode);
   const keybindings = useEditorStore((s) => s.keybindings);
+  const filter = useEditorStore((s) => s.commandPaletteFilter);
+  const operatorSearch = filter === "model3d-operators";
 
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -52,8 +60,8 @@ export function CommandPalette() {
   // Recomputed on open and whenever the workspace or bindings change, so the
   // list always matches what is available right now.
   const commands = useMemo<ActionCommandEntry[]>(
-    () => (open ? collectCommands() : []),
-    [open, workspaceMode, tilesMode, keybindings]
+    () => (open ? collectCommands(filter) : []),
+    [open, workspaceMode, tilesMode, keybindings, filter]
   );
 
   const results = useMemo(
@@ -167,7 +175,7 @@ export function CommandPalette() {
       <div
         className="draw-cmd-modal"
         role="dialog"
-        aria-label="Command Palette"
+        aria-label={operatorSearch ? "Operator Search" : "Command Palette"}
       >
         <div className="draw-cmd-search-row">
           <Search size={14} className="draw-cmd-search-icon" />
@@ -175,7 +183,11 @@ export function CommandPalette() {
             ref={inputRef}
             type="text"
             className="draw-cmd-input"
-            placeholder="Type a command, tool, or view check..."
+            placeholder={
+              operatorSearch
+                ? "Search Edit / Object Mode operators..."
+                : "Type a command, tool, or view check..."
+            }
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);

@@ -8,9 +8,23 @@ import {
   computeVerticesCentroid,
   convertNodeCuboidToMesh,
   deleteSelectedElements,
+  fillOrBridgeSelection,
+  joinMeshNodes,
   mergeVertices,
+  separateSelectedFaces,
   subdivideFacesOrLoopCut,
 } from "./meshOps.ts";
+import {
+  duplicateSelectedGeometry,
+  facesToHide,
+  growSelection,
+  selectLinked,
+  shrinkSelection,
+  usedVertexSet,
+  withoutHiddenFaces,
+  type ElementSelection,
+} from "./meshSelect.ts";
+import { DEFAULT_MODEL3D_MATERIAL_ID } from "./Model3DEngine.ts";
 import type { ModelNode, PolyMeshData, SelectionGranularity } from "./types.ts";
 
 /**
@@ -144,6 +158,33 @@ export function describeSelectionCount(): string {
   return plural(eng.selectedFaces[id]?.length ?? 0, "face", "faces");
 }
 
+/** The node's mesh without Edit Mode hidden faces (what is drawn, picked and selected). */
+export function visibleMesh(node: { id: string; mesh?: PolyMeshData }): PolyMeshData {
+  const mesh = node.mesh ?? { vertices: [], faces: [] };
+  return withoutHiddenFaces(mesh, pixelEngine.model3d.hiddenFaces[node.id]);
+}
+
+function currentSelection(nodeId: string): ElementSelection {
+  const eng = pixelEngine.model3d;
+  return {
+    vertices: [...(eng.selectedVertices[nodeId] ?? [])],
+    edges: (eng.selectedEdges[nodeId] ?? []).map(([a, b]): [number, number] => [a, b]),
+    faces: [...(eng.selectedFaces[nodeId] ?? [])],
+  };
+}
+
+function writeSelection(nodeId: string, sel: ElementSelection): void {
+  const eng = pixelEngine.model3d;
+  eng.selectedVertices[nodeId] = sel.vertices;
+  eng.selectedEdges[nodeId] = sel.edges;
+  eng.selectedFaces[nodeId] = sel.faces;
+}
+
+function editGranularityOrNull(): EditGranularity | null {
+  const g = pixelEngine.model3d.selectionGranularity;
+  return g === "object" ? null : g;
+}
+
 function bump(): void {
   useEditorStore.getState().bumpModel3DVersion();
 }
@@ -170,9 +211,10 @@ export function selectAllElements(): void {
   }
   const node = requireEditableMesh();
   if (!node) return;
-  if (gran === "vertex") eng.selectedVertices[node.id] = usedVertexIndices(node.mesh);
-  else if (gran === "edge") eng.selectedEdges[node.id] = collectUniqueEdges(node.mesh);
-  else eng.selectedFaces[node.id] = node.mesh.faces.map((f) => f.id);
+  const mesh = visibleMesh(node);
+  if (gran === "vertex") eng.selectedVertices[node.id] = usedVertexIndices(mesh);
+  else if (gran === "edge") eng.selectedEdges[node.id] = collectUniqueEdges(mesh);
+  else eng.selectedFaces[node.id] = mesh.faces.map((f) => f.id);
   bump();
 }
 
@@ -206,20 +248,21 @@ export function invertElementSelection(): void {
   }
   const node = requireEditableMesh();
   if (!node) return;
+  const mesh = visibleMesh(node);
   if (gran === "vertex") {
     eng.selectedVertices[node.id] = invertSelection(
-      usedVertexIndices(node.mesh),
+      usedVertexIndices(mesh),
       eng.selectedVertices[node.id] ?? []
     );
   } else if (gran === "edge") {
     eng.selectedEdges[node.id] = invertSelection(
-      collectUniqueEdges(node.mesh),
+      collectUniqueEdges(mesh),
       eng.selectedEdges[node.id] ?? [],
       edgeKeyOf
     );
   } else {
     eng.selectedFaces[node.id] = invertSelection(
-      node.mesh.faces.map((f) => f.id),
+      mesh.faces.map((f) => f.id),
       eng.selectedFaces[node.id] ?? []
     );
   }
@@ -363,4 +406,251 @@ export function loopCutOrSubdivide(): void {
       .map((f) => f.id);
   });
   say(count > 0 ? "Subdivided selected faces (quads only)" : "Only quad faces can be subdivided");
+}
+
+
+// ---------------------------------------------------------------------------
+// Phase 1: hide / linked / grow-shrink / duplicate / fill / separate / join
+// ---------------------------------------------------------------------------
+
+/** H (hide selected) / Shift+H (hide unselected). Hidden faces are not drawn, picked or edited. */
+export function hideSelectedElements(unselected: boolean): void {
+  const eng = pixelEngine.model3d;
+  const gran = editGranularityOrNull();
+  const node = requireEditableMesh();
+  if (!node || !gran) return;
+  const sel = currentSelection(node.id);
+  const visible = visibleMesh(node);
+  const ids = facesToHide(visible, gran, sel, unselected);
+  const total =
+    gran === "vertex" ? sel.vertices.length : gran === "edge" ? sel.edges.length : sel.faces.length;
+  if (!unselected && total === 0) {
+    say("Nothing selected to hide");
+    return;
+  }
+  if (ids.length === 0) {
+    say(unselected ? "Everything is selected — nothing to hide" : "No faces to hide");
+    return;
+  }
+  const merged = new Set([...(eng.hiddenFaces[node.id] ?? []), ...ids]);
+  eng.hiddenFaces[node.id] = [...merged];
+  if (unselected) {
+    // Keep only the selected elements that still exist in the visible mesh.
+    const vis = visibleMesh(node);
+    const used = usedVertexSet(vis);
+    const edgeKeys = new Set(collectUniqueEdges(vis).map(edgeKeyOf));
+    const faceIds = new Set(vis.faces.map((f) => f.id));
+    eng.selectedVertices[node.id] = sel.vertices.filter((v) => used.has(v));
+    eng.selectedEdges[node.id] = sel.edges.filter((e) => edgeKeys.has(edgeKeyOf(e)));
+    eng.selectedFaces[node.id] = sel.faces.filter((f) => faceIds.has(f));
+  } else {
+    writeSelection(node.id, { vertices: [], edges: [], faces: [] });
+  }
+  bump();
+  say(`Hid ${ids.length} face(s) — Alt+H reveals`);
+}
+
+/** Alt+H: show everything again (and select what was revealed, like Blender). */
+export function revealHiddenElements(): void {
+  const eng = pixelEngine.model3d;
+  const gran = editGranularityOrNull();
+  const node = requireEditableMesh();
+  if (!node || !gran) return;
+  const hidden = new Set(eng.hiddenFaces[node.id] ?? []);
+  if (hidden.size === 0) {
+    say("Nothing is hidden");
+    return;
+  }
+  delete eng.hiddenFaces[node.id];
+  const revealed = node.mesh.faces.filter((f) => hidden.has(f.id));
+  const edges = new Map<string, [number, number]>();
+  const verts = new Set<number>();
+  for (const f of revealed) {
+    const n = f.verts.length;
+    for (const v of f.verts) verts.add(v);
+    for (let i = 0; i < n; i++) {
+      const a = f.verts[i];
+      const b = f.verts[(i + 1) % n];
+      if (a !== b) edges.set(edgeKeyOf([a, b]), a < b ? [a, b] : [b, a]);
+    }
+  }
+  const sel = currentSelection(node.id);
+  if (gran === "vertex") eng.selectedVertices[node.id] = [...new Set([...sel.vertices, ...verts])];
+  else if (gran === "edge") {
+    const have = new Set(sel.edges.map(edgeKeyOf));
+    eng.selectedEdges[node.id] = [
+      ...sel.edges,
+      ...[...edges.values()].filter((e) => !have.has(edgeKeyOf(e))),
+    ];
+  } else eng.selectedFaces[node.id] = [...new Set([...sel.faces, ...revealed.map((f) => f.id)])];
+  bump();
+  say(`Revealed ${hidden.size} face(s)`);
+}
+
+/** Applies a "linked to these seeds" result to the active granularity (adds to the selection). */
+export function selectLinkedFrom(seed: ElementSelection, replace = false): number {
+  const gran = editGranularityOrNull();
+  const node = requireEditableMesh();
+  if (!node || !gran) return 0;
+  const linked = selectLinked(visibleMesh(node), gran, seed);
+  const base = replace ? { vertices: [], edges: [], faces: [] } : currentSelection(node.id);
+  if (gran === "vertex") {
+    base.vertices = [...new Set([...base.vertices, ...linked.vertices])].sort((a, b) => a - b);
+  } else if (gran === "edge") {
+    const m = new Map(base.edges.map((e) => [edgeKeyOf(e), e] as const));
+    for (const e of linked.edges) m.set(edgeKeyOf(e), e);
+    base.edges = [...m.values()];
+  } else {
+    base.faces = [...new Set([...base.faces, ...linked.faces])];
+  }
+  writeSelection(node.id, base);
+  bump();
+  return gran === "vertex" ? linked.vertices.length : gran === "edge" ? linked.edges.length : linked.faces.length;
+}
+
+/** Ctrl+L: select everything connected to the current selection. */
+export function selectLinkedFromSelection(): void {
+  const node = requireEditableMesh();
+  if (!node) return;
+  const seed = currentSelection(node.id);
+  if (seed.vertices.length + seed.edges.length + seed.faces.length === 0) {
+    say("Select something first — or hover and press L");
+    return;
+  }
+  const n = selectLinkedFrom(seed);
+  say(`Selected ${n} linked element(s)`);
+}
+
+/** Ctrl+Numpad+ (delta 1) / Ctrl+Numpad- (delta -1). */
+export function growOrShrinkSelection(delta: 1 | -1): void {
+  const gran = editGranularityOrNull();
+  const node = requireEditableMesh();
+  if (!node || !gran) return;
+  const mesh = visibleMesh(node);
+  const sel = currentSelection(node.id);
+  const next = delta > 0 ? growSelection(mesh, gran, sel) : shrinkSelection(mesh, gran, sel);
+  writeSelection(node.id, next);
+  bump();
+  say(delta > 0 ? "Grew selection" : "Shrank selection");
+}
+
+/**
+ * Shift+D part one: copies the selected geometry in place (one undo step) and
+ * selects the copy. The caller then starts a modal grab; cancelling that grab
+ * keeps the duplicate. Returns false when nothing was duplicated.
+ */
+export function duplicateSelectedElements(): boolean {
+  const eng = pixelEngine.model3d;
+  const gran = editGranularityOrNull();
+  const node = requireEditableMesh();
+  if (!node || !gran) return false;
+  const sel = currentSelection(node.id);
+  let count = 0;
+  mutateModel3D("Duplicate Geometry", (m) => {
+    const n = m.getNode(node.id);
+    if (!n || n.kind !== "mesh" || !n.mesh) return;
+    const res = duplicateSelectedGeometry(n.mesh, gran, sel);
+    count = res.faceCount;
+    if (count === 0) return;
+    m.updateNode(node.id, { mesh: res.mesh });
+    writeSelection(node.id, res.selection);
+  });
+  void eng;
+  if (count === 0) say("Select faces (or the vertices/edges of whole faces) to duplicate");
+  return count > 0;
+}
+
+/** Shift+D in Object Mode part one: duplicates the selected nodes (selection moves to the copies). */
+export function duplicateSelectedObjects(): boolean {
+  const ids = [...pixelEngine.model3d.selectedNodeIds];
+  if (ids.length === 0) {
+    say("Select an object to duplicate");
+    return false;
+  }
+  mutateModel3D("Duplicate Nodes", (m) => {
+    m.duplicateNodes(ids);
+  });
+  say(`Duplicated ${ids.length} node(s)`);
+  return true;
+}
+
+/** F: fill 3-4 selected vertices or bridge 2 selected edges. */
+export function fillOrBridgeSelectedElements(): void {
+  const node = requireEditableMesh();
+  if (!node) return;
+  const eng = pixelEngine.model3d;
+  const matId =
+    node.mesh.faces[0]?.materialId ?? eng.materials[0]?.id ?? DEFAULT_MODEL3D_MATERIAL_ID;
+  let created = 0;
+  mutateModel3D("Fill / Bridge Selection", (m) => {
+    const n = m.getNode(node.id);
+    if (!n || n.kind !== "mesh" || !n.mesh) return;
+    const res = fillOrBridgeSelection(
+      n.mesh,
+      m.selectionGranularity,
+      m.selectedVertices[node.id] ?? [],
+      m.selectedEdges[node.id] ?? [],
+      matId
+    );
+    created = res.createdFaceIds.length;
+    if (created > 0) {
+      m.updateNode(node.id, { mesh: res.mesh });
+      m.setSelectionGranularity("face");
+      m.selectedFaces[node.id] = res.createdFaceIds;
+    }
+  });
+  say(created > 0 ? "Created face from selection" : "Select 3–4 vertices or 2 edges to fill/bridge");
+}
+
+/** P: separate the selected faces into a new mesh node. */
+export function separateSelectedElements(): void {
+  const node = requireEditableMesh();
+  if (!node) return;
+  const eng = pixelEngine.model3d;
+  const selFaces = eng.selectedFaces[node.id] ?? [];
+  if (eng.selectionGranularity !== "face" || selFaces.length === 0) {
+    say("Select faces (press 3) to separate");
+    return;
+  }
+  let newId = "";
+  mutateModel3D("Separate Selected Faces", (m) => {
+    const n = m.getNode(node.id);
+    if (!n || n.kind !== "mesh" || !n.mesh) return;
+    const id = `m3d-part-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const res = separateSelectedFaces(n, selFaces, id);
+    if (!res.separated) return;
+    newId = id;
+    m.updateNode(node.id, { mesh: res.remaining.mesh });
+    m.nodes.push(res.separated);
+    m.selectedFaces[node.id] = [];
+    m.selectNodes([id], id);
+  });
+  say(newId ? "Separated faces into a new mesh node" : "Nothing to separate");
+}
+
+/** Ctrl+J (Object Mode): join the selected mesh/cuboid nodes into the active node. */
+export function joinSelectedObjects(): void {
+  const eng = pixelEngine.model3d;
+  const selIds = [...eng.selectedNodeIds];
+  const target = eng.activeNodeId ?? selIds[selIds.length - 1];
+  if (selIds.length < 2 || !target) {
+    say("Select two or more mesh objects to join");
+    return;
+  }
+  let joinedCount = 0;
+  mutateModel3D("Join Selected Meshes", (m) => {
+    const nodes = selIds
+      .map((id) => m.getNode(id))
+      .filter((n): n is ModelNode => Boolean(n && !n.locked && (n.kind === "mesh" || n.kind === "cuboid")));
+    if (nodes.length < 2) return;
+    const targetId = nodes.some((n) => n.id === target) ? target : nodes[0].id;
+    const joined = joinMeshNodes(nodes, targetId);
+    if (!joined || !joined.mesh) return;
+    const idx = m.nodes.findIndex((n) => n.id === targetId);
+    if (idx >= 0) m.nodes[idx] = joined;
+    m.deleteNodes(nodes.filter((n) => n.id !== targetId).map((n) => n.id));
+    m.selectNodes([targetId], targetId);
+    joinedCount = nodes.length;
+  });
+  say(joinedCount > 0 ? `Joined ${joinedCount} objects` : "Select two or more unlocked mesh objects to join");
 }
