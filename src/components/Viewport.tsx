@@ -35,6 +35,7 @@ import {
 } from "../engine/ui/zoom";
 import { PALETTE_PRESETS } from "../utils/paletteParser";
 import { DrawOverlay } from "./draw/DrawOverlay";
+import { TextToolInput } from "./draw/TextToolInput";
 import { RulersOverlay } from "./draw/RulersOverlay";
 import { useDrawPointer } from "./draw/useDrawPointer";
 import { RigOverlay } from "./rig/RigOverlay";
@@ -945,7 +946,9 @@ export function Viewport() {
           : "crosshair"
       : activeTool === "move"
         ? "move"
-        : "crosshair";
+        : activeTool === "text"
+          ? "text"
+          : "crosshair";
 
   const activeLayerObj = layers.find((l) => l.id === activeLayerId);
   const showTileGridOverlay =
@@ -1094,6 +1097,15 @@ export function Viewport() {
             <DrawOverlay
               isStrokeActive={drawPointer.hasActiveStroke()}
               dragPreview={dragPreview}
+            />
+          )}
+
+          {drawPointer.textSession && workspaceMode === "draw" && (
+            <TextToolInput
+              session={drawPointer.textSession}
+              zoom={zoom}
+              onChange={drawPointer.setTextValue}
+              onCommit={drawPointer.commitText}
             />
           )}
 

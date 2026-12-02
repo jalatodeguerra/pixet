@@ -5,7 +5,8 @@ import { applyEdgeRingCut, findEdgeRing, MAX_LOOP_CUTS } from "./loopCut.ts";
 import { bevelEdges, bevelVertices, extrudeFaces, insetFaces } from "./meshOps.ts";
 import { mutateModel3D } from "./model3dActions.ts";
 import type { ElementSelection } from "./meshSelect.ts";
-import type { PolyMeshData, SelectionGranularity } from "./types.ts";
+import { MAX_SPIN_STEPS, profileCentroid, spinAxisFromIndex, spinEdges, spinProfileEdges, SPIN_AXIS_LABELS, SPIN_CENTER_LABELS } from "./spin.ts";
+import type { PolyMeshData, SelectionGranularity, Vec3 } from "./types.ts";
 
 /**
  * "Last Operation" panel model: after a modal extrude / inset / bevel the
@@ -13,7 +14,7 @@ import type { PolyMeshData, SelectionGranularity } from "./types.ts";
  * operator and re-runs it from the pre-op state with the new numbers.
  */
 
-export type LastOpKind = "extrude" | "inset" | "bevel" | "loopCut";
+export type LastOpKind = "extrude" | "inset" | "bevel" | "loopCut" | "spin";
 
 export interface LastOpField {
   key: string;
@@ -25,6 +26,8 @@ export interface LastOpField {
   integer?: boolean;
   /** Unit shown after the label; defaults to "px", "" hides it. */
   unit?: string;
+  /** Drop-down choices; the value is the option index. */
+  options?: string[];
 }
 
 export const LAST_OP_FIELDS: Record<LastOpKind, LastOpField[]> = {
@@ -38,6 +41,12 @@ export const LAST_OP_FIELDS: Record<LastOpKind, LastOpField[]> = {
     { key: "cuts", label: "Number of Cuts", step: 1, min: 1, max: MAX_LOOP_CUTS, integer: true, unit: "" },
     { key: "factor", label: "Factor", step: 0.05, min: -1, max: 1, unit: "" },
   ],
+  spin: [
+    { key: "steps", label: "Steps", step: 1, min: 1, max: MAX_SPIN_STEPS, integer: true, unit: "" },
+    { key: "angle", label: "Angle", step: 15, min: -720, max: 720, unit: "deg" },
+    { key: "axis", label: "Axis", step: 1, min: 0, max: 2, integer: true, unit: "", options: SPIN_AXIS_LABELS },
+    { key: "center", label: "Center", step: 1, min: 0, max: 1, integer: true, unit: "", options: SPIN_CENTER_LABELS },
+  ],
 };
 
 export const LAST_OP_TITLES: Record<LastOpKind, string> = {
@@ -45,9 +54,18 @@ export const LAST_OP_TITLES: Record<LastOpKind, string> = {
   inset: "Inset",
   bevel: "Bevel",
   loopCut: "Loop Cut",
+  spin: "Spin",
 };
 
+
 export type LastOpParams = Record<string, number>;
+
+/** Per-node data some operators need to re-run (the spin centre "Origin" is the node pivot). */
+export interface LastOpContext {
+  pivot?: Vec3;
+}
+
+export const SPIN_DEFAULTS: LastOpParams = { steps: 12, angle: 360, axis: 1, center: 0 };
 
 export interface LastOpResult {
   mesh: PolyMeshData;
@@ -61,9 +79,23 @@ export function applyLastOperation(
   mesh: PolyMeshData,
   granularity: SelectionGranularity,
   sel: ElementSelection,
-  params: LastOpParams
+  params: LastOpParams,
+  ctx: LastOpContext = {}
 ): LastOpResult | null {
   const none: ElementSelection = { vertices: [], edges: [], faces: [] };
+  if (kind === "spin") {
+    const profile = spinProfileEdges(mesh, granularity, sel);
+    if (profile.length === 0) return null;
+    const center = Math.round(params.center ?? 0) === 1 ? profileCentroid(mesh, profile) : (ctx.pivot ?? [0, 0, 0]);
+    const res = spinEdges(mesh, profile, {
+      steps: params.steps ?? SPIN_DEFAULTS.steps,
+      angleDeg: params.angle ?? SPIN_DEFAULTS.angle,
+      axis: spinAxisFromIndex(params.axis ?? 1),
+      center,
+    });
+    if (!res) return null;
+    return { mesh: res.mesh, granularity: "face", selection: { ...none, faces: res.newFaceIds } };
+  }
   if (kind === "extrude") {
     if (sel.faces.length === 0) return null;
     const res = extrudeFaces(mesh, sel.faces, params.distance ?? 0);
@@ -168,7 +200,8 @@ export function rerunLastOperation(params: LastOpParams): boolean {
       clonePolyMeshData(node.mesh),
       op.granularity,
       op.selection,
-      merged
+      merged,
+      { pivot: node.transform.pivot }
     );
     if (!res) return;
     ok = true;

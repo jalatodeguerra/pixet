@@ -671,6 +671,11 @@ export function ThreeViewport() {
   const [spritePixelRev, setSpritePixelRev] = useState(0);
   const spriteSigRef = useRef("");
   const vKeyHeldRef = useRef(false);
+  /** Gizmo-drag vertex magnet: hold V, or the header magnet with the Vertex target. */
+  const vertexMagnetOn = () => {
+    const st = useEditorStore.getState().studio3d;
+    return vKeyHeldRef.current || (st.snapEnabled && st.snapTarget === "vertex");
+  };
   const [sceneStats, setSceneStats] = useState({ nodeCount: 0, triangleCount: 0 });
   const [viewportRevision, setViewportRevision] = useState(0);
   // Render-on-demand: the main effect installs the real scheduler here. Anything
@@ -1132,7 +1137,7 @@ export function ThreeViewport() {
         let tx = (localDelta.x / sx) * ppu;
         let ty = (localDelta.y / sy) * ppu;
         let tz = (localDelta.z / sz) * ppu;
-        if (transform.mode === "translate" && !vKeyHeldRef.current) {
+        if (transform.mode === "translate" && !vertexMagnetOn()) {
           tx = snapToGrid(tx, snapPx);
           ty = snapToGrid(ty, snapPx);
           tz = snapToGrid(tz, snapPx);
@@ -1196,7 +1201,7 @@ export function ThreeViewport() {
       // Hold V magnetic vertex snapping during move drag
       if (
         transform.mode === "translate" &&
-        vKeyHeldRef.current &&
+        vertexMagnetOn() &&
         snapTargetsRef.current.length > 0
       ) {
         attachedObj.updateMatrixWorld(true);
@@ -1239,7 +1244,7 @@ export function ThreeViewport() {
         ppu
       );
 
-      if (transform.mode === "translate" && !vKeyHeldRef.current) {
+      if (transform.mode === "translate" && !vertexMagnetOn()) {
         nextTr.position = [
           snapToGrid(nextTr.position[0], snapPx),
           snapToGrid(nextTr.position[1], snapPx),
@@ -1393,6 +1398,14 @@ export function ThreeViewport() {
       rebuildOverlay: rebuildSubObjectOverlay,
       requestRender: () => requestRenderRef.current(),
       setHud: setModalHud,
+      setSnapIndicator: (p) => {
+        const mesh = snapIndicatorRef.current;
+        if (mesh) {
+          if (p) mesh.position.set(p[0], p[1], p[2]);
+          mesh.visible = p !== null;
+        }
+        requestRenderRef.current();
+      },
       setBoxRect,
     });
     modalControllerRef.current = controller;
@@ -1703,7 +1716,9 @@ export function ThreeViewport() {
         } as const;
         transform.setMode(modeMap[studio3d.gizmoMode as "move" | "rotate" | "scale"]);
         transform.setTranslationSnap(
-          vKeyHeld ? null : Math.max(0.05, studio3d.snapPx) / ppu
+          vKeyHeld || (studio3d.snapEnabled && studio3d.snapTarget === "vertex")
+            ? null
+            : Math.max(0.05, studio3d.snapPx) / ppu
         );
         transform.setRotationSnap(Math.PI / 12); // 15 deg
         transform.setScaleSnap(0.125);
@@ -1764,6 +1779,8 @@ export function ThreeViewport() {
     canvasHeight,
     tilesetVersion,
     vKeyHeld,
+    studio3d.snapEnabled,
+    studio3d.snapTarget,
     spritePixelRev,
   ]);
 

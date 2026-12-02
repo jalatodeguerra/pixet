@@ -15,11 +15,14 @@ import {
   Pencil,
   Pentagon,
   Pipette,
+  Replace,
   Scan,
   Shuffle,
   Spline,
   SprayCan,
   Square,
+  BringToFront,
+  Type,
   Wand2,
   Waypoints,
   type LucideIcon,
@@ -73,6 +76,7 @@ export const DRAW_TOOL_GROUPS: DrawToolGroupDef[] = [
     items: [
       { id: "fill", label: "Paint Bucket", shortcut: "G", icon: PaintBucket },
       { id: "gradient", label: "Gradient", shortcut: "Shift+G", icon: Blend },
+      { id: "colorReplace", label: "Color Replace", shortcut: "R", icon: Replace },
     ],
   },
   {
@@ -93,6 +97,14 @@ export const DRAW_TOOL_GROUPS: DrawToolGroupDef[] = [
   {
     id: "move-group",
     items: [{ id: "move", label: "Move", shortcut: "V", icon: Move }],
+    dividerAfter: true,
+  },
+  {
+    id: "text-group",
+    items: [
+      { id: "text", label: "Text", shortcut: "A", icon: Type },
+      { id: "outline", label: "Outline", shortcut: "Shift+A", icon: BringToFront },
+    ],
     dividerAfter: true,
   },
   {

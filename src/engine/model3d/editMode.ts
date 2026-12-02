@@ -1,6 +1,7 @@
 import { pixelEngine } from "../document/PixelEngine.ts";
 import { useEditorStore } from "../../store/editorStore.ts";
 import { collectUniqueEdges, invertSelection } from "./boxSelect.ts";
+import { applyLastOperation, recordLastOperation, SPIN_DEFAULTS } from "./lastOperation.ts";
 import { loopCutEdges } from "./loopCut.ts";
 import { mutateModel3D } from "./model3dActions.ts";
 import {
@@ -25,6 +26,7 @@ import {
   type ElementSelection,
 } from "./meshSelect.ts";
 import { DEFAULT_MODEL3D_MATERIAL_ID } from "./Model3DEngine.ts";
+import { catmullClark } from "./subsurf.ts";
 import type { ModelNode, PolyMeshData, SelectionGranularity } from "./types.ts";
 
 /**
@@ -409,6 +411,61 @@ export function subdivideSelected(): void {
   say(count > 0 ? "Subdivided selected faces (quads only)" : "Only quad faces can be subdivided");
 }
 
+/** F3 "Subdivide Smooth": Catmull-Clark on the selected faces (borders stay creased, neighbours stay watertight). */
+export function subdivideSmoothSelected(): void {
+  const eng = pixelEngine.model3d;
+  const node = requireEditableMesh();
+  if (!node) return;
+  const faces = eng.selectedFaces[node.id] ?? [];
+  if (eng.selectionGranularity !== "face" || faces.length === 0) {
+    say("Subdivide Smooth works on selected faces — press 3 and select some");
+    return;
+  }
+  let count = 0;
+  mutateModel3D("Subdivide Smooth", (m) => {
+    const n = m.getNode(node.id);
+    if (!n || n.kind !== "mesh" || !n.mesh) return;
+    const picked = new Set(faces);
+    const idx = new Set<number>();
+    n.mesh.faces.forEach((f, i) => {
+      if (picked.has(f.id) && (f.verts.length === 3 || f.verts.length === 4)) idx.add(i);
+    });
+    if (idx.size === 0) return;
+    const sub = catmullClark(n.mesh, idx);
+    count = sub.faces.length - n.mesh.faces.length;
+    m.updateNode(node.id, { mesh: sub });
+    m.selectedFaces[node.id] = sub.faces
+      .filter((f) => faces.some((id) => f.id === id || f.id.startsWith(`${id}-s`)))
+      .map((f) => f.id);
+  });
+  say(count > 0 ? "Subdivided selected faces with smoothing" : "Only triangle and quad faces can be subdivided");
+}
+
+/** F3 "Spin": revolves the selection around the node origin's Y axis (editable in the Last Operation panel). */
+export function spinSelected(): void {
+  const node = requireEditableMesh();
+  const gran = editGranularityOrNull();
+  if (!node || !gran) return;
+  const sel = currentSelection(node.id);
+  const params = { ...SPIN_DEFAULTS };
+  let ok = false;
+  mutateModel3D("Spin", (m) => {
+    const n = m.getNode(node.id);
+    if (!n || n.kind !== "mesh" || !n.mesh) return;
+    const res = applyLastOperation("spin", n.mesh, gran, sel, params, { pivot: n.transform.pivot });
+    if (!res) return;
+    ok = true;
+    m.updateNode(node.id, { mesh: res.mesh });
+    m.setSelectionGranularity(res.granularity);
+    writeSelection(node.id, res.selection);
+  });
+  if (!ok) {
+    say("Spin needs a profile — select edges (or vertices joined by edges, or faces) away from the axis");
+    return;
+  }
+  recordLastOperation({ kind: "spin", nodeId: node.id, params, label: "Spin", granularity: gran, selection: sel });
+  say("Spun the selection around Y — adjust steps, angle and axis in Last Operation");
+}
 
 // ---------------------------------------------------------------------------
 // Phase 1: hide / linked / grow-shrink / duplicate / fill / separate / join

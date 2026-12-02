@@ -194,7 +194,7 @@ test("applyLastOperation re-runs extrude / inset / bevel with new parameters", (
   const bev = applyLastOperation("bevel", mesh, "edge", { vertices: [], edges: [[5, 6]], faces: [] }, { width: 0.2 });
   assert.equal(applyLastOperation("bevel", mesh, "face", sel, { width: 0.2 }), null);
   assert.ok(bev === null || bev.granularity === "face");
-  assert.deepEqual(Object.keys(LAST_OP_FIELDS).sort(), ["bevel", "extrude", "inset", "loopCut"]);
+  assert.deepEqual(Object.keys(LAST_OP_FIELDS).sort(), ["bevel", "extrude", "inset", "loopCut", "spin"]);
 });
 
 test("applyLastOperation re-runs a loop cut with new cuts and factor", () => {

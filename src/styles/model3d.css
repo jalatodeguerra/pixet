@@ -1020,6 +1020,7 @@
 
 .m3d-vh-item-label {
   flex: 1;
+  white-space: nowrap;
 }
 
 .m3d-vh-item-hint {
@@ -1031,6 +1032,37 @@
   height: 1px;
   margin: 2px 0;
   background: var(--border-subtle);
+}
+
+.m3d-vh-menu-title {
+  padding: 2px 6px;
+  color: var(--text-muted, var(--text-secondary));
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  text-transform: uppercase;
+}
+
+.m3d-vh-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 24px;
+  padding: 0 6px;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.m3d-vh-field input {
+  width: 56px;
+  height: 18px;
+  padding: 0 4px;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  background: var(--bg-input, var(--bg-hover));
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
 }
 
 .m3d-axis-gizmo {
@@ -1113,6 +1145,11 @@
   flex-direction: column;
   gap: 4px;
   padding: 6px;
+}
+
+.m3d-lastop-row .m3d-select {
+  width: 100%;
+  min-width: 0;
 }
 
 .m3d-lastop-row {

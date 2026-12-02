@@ -17,7 +17,8 @@ export type ModalRequestKind =
   | "extrude"
   | "loopcut"
   | "slide"
-  | "vslide";
+  | "vslide"
+  | "knife";
 
 export interface ModalBridgeHandlers {
   startModal(kind: ModalRequestKind): string | null;

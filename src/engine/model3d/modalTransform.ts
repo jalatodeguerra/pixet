@@ -388,6 +388,8 @@ export function formatModalHud(args: {
   /** Scalar value for inset / bevel (mesh px). */
   value?: number;
   snap?: boolean;
+  /** Extra status chips, e.g. "PE Smooth 12 px" or "Snap Vertex". */
+  extras?: string[];
 }): string {
   const parts: string[] = [HUD_LABELS[args.kind]];
   const scalar = args.kind === "inset" || args.kind === "bevel";
@@ -410,6 +412,7 @@ export function formatModalHud(args: {
   }
   if (valueText) parts.push(valueText);
   if (args.snap) parts.push("snap");
+  if (args.extras) parts.push(...args.extras);
 
   const tail = scalar
     ? "click/Enter confirm, Esc cancel, type a value, Ctrl snap"

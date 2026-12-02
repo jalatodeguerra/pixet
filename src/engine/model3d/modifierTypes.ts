@@ -31,7 +31,9 @@ export interface ArrayModifier extends ModifierBase {
 
 export interface SubdivideModifier extends ModifierBase {
   type: "subdivide";
-  levels: number; // 1..3 (linear subdivision)
+  levels: number; // 1..3
+  /** "simple" keeps the shape (linear midpoints); "smooth" is Catmull-Clark. Missing in old saves = simple. */
+  mode: "simple" | "smooth";
 }
 
 export interface SolidifyModifier extends ModifierBase {
@@ -204,7 +206,7 @@ export function createModifier(type: ModifierType): ModelModifier {
         mergeThresholdPx: 0.01,
       };
     case "subdivide":
-      return { ...base, type, levels: 1 };
+      return { ...base, type, levels: 1, mode: "simple" };
     case "solidify":
       return { ...base, type, thicknessPx: 1, offset: -1, rim: true };
     case "bevel":
@@ -319,6 +321,7 @@ export function sanitizeModifiers(raw: unknown): ModelModifier[] {
           ...def,
           ...base,
           levels: Math.round(num(item.levels, def.levels, 1, MODIFIER_LIMITS.maxSubdivideLevels)),
+          mode: item.mode === "smooth" ? "smooth" : "simple",
         });
         break;
       case "solidify":

@@ -225,14 +225,27 @@ function ModifierParams({ nodeId, mod }: { nodeId: string; mod: ModelModifier })
       );
     case "subdivide":
       return (
-        <NumField
-          label="Levels (linear)"
-          value={mod.levels}
-          min={1}
-          max={MODIFIER_LIMITS.maxSubdivideLevels}
-          integer
-          onCommit={(v) => patch({ levels: v })}
-        />
+        <>
+          <label className="m3d-field-label" title="Simple keeps the shape; Smooth rounds it (Catmull-Clark)">
+            <span>Mode</span>
+            <select
+              className="m3d-select"
+              value={mod.mode ?? "simple"}
+              onChange={(e) => patch({ mode: e.target.value })}
+            >
+              <option value="simple">Simple (linear)</option>
+              <option value="smooth">Smooth (Catmull-Clark)</option>
+            </select>
+          </label>
+          <NumField
+            label="Levels"
+            value={mod.levels}
+            min={1}
+            max={MODIFIER_LIMITS.maxSubdivideLevels}
+            integer
+            onCommit={(v) => patch({ levels: v })}
+          />
+        </>
       );
     case "solidify":
       return (

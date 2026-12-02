@@ -198,7 +198,7 @@ export function DrawingToolRail() {
                     holdTimerRef.current = window.setTimeout(() => {
                       openedByHoldRef.current = true;
                       setOpenGroupId(group.id);
-                    }, 220);
+                    }, 250);
                   }
                 }}
                 onPointerUp={(e) => {
