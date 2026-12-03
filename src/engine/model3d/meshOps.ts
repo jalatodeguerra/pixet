@@ -1328,8 +1328,13 @@ export function flipFaceNormals(
 /**
  * Orients all faces outward relative to the mesh centroid.
  */
-export function recalculateOutwardNormals(mesh: PolyMeshData): PolyMeshData {
+export function recalculateOutwardNormals(
+  mesh: PolyMeshData,
+  /** Only these faces may be flipped (default: all). The centroid still uses the whole mesh. */
+  faceIds?: ReadonlyArray<string>
+): PolyMeshData {
   const outMesh = clonePolyMeshData(mesh);
+  const only = faceIds ? new Set(faceIds) : null;
   if (outMesh.faces.length === 0 || outMesh.vertices.length === 0) {
     return outMesh;
   }
@@ -1363,6 +1368,7 @@ export function recalculateOutwardNormals(mesh: PolyMeshData): PolyMeshData {
   ];
 
   outMesh.faces = outMesh.faces.map((face) => {
+    if (only && !only.has(face.id)) return face;
     const normal = computeFaceNormal(outMesh.vertices, face);
     const faceCenter = computeFaceCentroid(outMesh.vertices, face);
     const dot = vec3Dot(normal, vec3Sub(faceCenter, centroid));

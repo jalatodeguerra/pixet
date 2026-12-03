@@ -107,7 +107,9 @@ import {
   type PropertiesTabId,
 } from "../engine/ui/propertiesTabs.ts";
 import { migrateStudio3DModeFields } from "../engine/model3d/studio3dModes.ts";
+import type { ConstraintSpace } from "../engine/model3d/modalTransform";
 import type { FalloffKind } from "../engine/model3d/proportional";
+import type { PivotPointMode } from "../engine/model3d/selectionGroups";
 import type { SnapTargetKind, SnapWithKind } from "../engine/model3d/snapTargets";
 
 export type {
@@ -324,6 +326,12 @@ export interface Studio3DState {
   proportionalConnected: boolean;
   /** Influence radius in mesh pixels; the wheel / PageUp / PageDown change it during a modal. */
   proportionalSize: number;
+  /** Transform Orientation: the space X / Y / Z constraints start in during G / R / S. */
+  transformOrientation: ConstraintSpace;
+  /** Transform Pivot Point for R / S (Individual Origins rotates / scales each object or island on its own). */
+  pivotPoint: PivotPointMode;
+  /** Face Orientation overlay: front faces blue, back faces red. */
+  faceOrientation: boolean;
   shadingMode: ShadingMode;
   wireframeOverlay: boolean;
   cullBackfacesInView: boolean;
@@ -442,6 +450,9 @@ const DEFAULT_STUDIO3D_STATE: Studio3DState = {
   proportionalFalloff: "smooth",
   proportionalConnected: false,
   proportionalSize: 12,
+  transformOrientation: "global",
+  pivotPoint: "median",
+  faceOrientation: false,
   shadingMode: "solid",
   wireframeOverlay: false,
   cullBackfacesInView: false,

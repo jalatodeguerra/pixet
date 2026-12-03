@@ -116,7 +116,7 @@ export const TRIS_TO_QUADS_PARAMS: LastOpParams = {
   compareMaterials: 1,
 };
 
-export const MERGE_BY_DISTANCE_DEFAULT = 0.0001;
+export const MERGE_BY_DISTANCE_DEFAULT = 0.01;
 
 export const SPIN_DEFAULTS: LastOpParams = { steps: 12, angle: 360, axis: 1, center: 0 };
 

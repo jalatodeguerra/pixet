@@ -69,14 +69,31 @@ import {
   commitModel3DUndoStep,
   restoreModel3DSnapshot,
 } from "../../../engine/model3d/model3dActions";
+import { MAX_BEVEL_SEGMENTS, MIN_BEVEL_SEGMENTS } from "../../../engine/model3d/bevelAll";
+import { clipVerticesToPlanes, mirrorClipPlanes } from "../../../engine/model3d/mirrorClip";
+import { averagedVertexNormals, extrudeIndividualFaces, shrinkFatten } from "../../../engine/model3d/normalOps";
 import {
+  activeElementPoint,
+  pivotOfPoints,
+  selectionIslands,
+  type PivotPointMode,
+} from "../../../engine/model3d/selectionGroups";
+import {
+  advancePrecisionPointer,
   appendTypedChar,
+  buildNormalFrame,
+  constraintLabel,
   formatModalHud,
+  nextConstraint,
+  resolveConstraint,
+  resolveSignedDistanceValue,
+  type ModalConstraint,
+  type OrientationFrame,
+  type OrientationFrames,
   meshLocalToWorld,
   meshWorldToLocal,
   parseTypedNumber,
   MODAL_AXIS_COLORS,
-  MODAL_AXIS_VECTORS,
   modalLabel,
   resolveDistanceValue,
   resolveModalOp,
@@ -145,6 +162,8 @@ interface EditTarget {
   visMesh?: PolyMeshData;
   /** Vertex positions in world * ppu (the proportional radius is in mesh pixels). */
   positionsPx?: Vec3[];
+  /** Individual Origins: each connected selected island rotates / scales about its own center (world). */
+  islands?: Array<{ vertices: number[]; pivotWorld: Vec3 }>;
 }
 
 interface ScalarTarget {
@@ -171,6 +190,8 @@ interface ObjectTarget {
   weight?: number;
   /** Proportional editing: the node was moved by this session and must be restored when its weight drops to 0. */
   touched?: boolean;
+  /** Individual Origins: rotate / scale about this node's own origin (world) instead of the shared pivot. */
+  ownPivot?: THREE.Vector3;
 }
 
 /** Edge slide (G G) / vertex slide (Shift+V) state of a grab session. */
@@ -234,7 +255,16 @@ interface ModalSession {
   pointer: Vec2;
   pivotWorld: THREE.Vector3;
   pivotScreen: Vec2;
-  axis: ModalAxis | null;
+  /** Active X / Y / Z constraint (axis or plane lock, in Global / Local / Normal space). */
+  constraint: ModalConstraint | null;
+  /** Orientation frames for Local / Normal constraints, computed on first use. */
+  frames?: OrientationFrames;
+  /** Pointer used for the value: the raw pointer, slowed to 0.1x while Shift is held. */
+  effPointer: Vec2;
+  /** Shift is held: precision drag. */
+  precise: boolean;
+  /** Bevel: current segment count (wheel / PageUp / PageDown). */
+  bevel?: { segments: number };
   /** Axis used when no X/Y/Z key is active (extrude normal). */
   customAxis: Vec3 | null;
   typed: string;
@@ -258,7 +288,7 @@ interface ModalSession {
   scalar?: ScalarTarget;
   slide?: SlideState;
   objects?: ObjectTarget[];
-  axisLine: THREE.Line | null;
+  axisLines: THREE.Line[];
 }
 
 interface BoxSession {
@@ -270,6 +300,18 @@ interface BoxSession {
 
 const HUD_BOX = "Box Select — drag a rectangle (Shift adds, Ctrl subtracts), Esc/right-click cancel";
 const MIN_BOX_PX = 3;
+
+/** Modals whose parameters stay editable in the Last Operation panel. */
+function isRecordedModal(kind: ModalHudKind): kind is "extrude" | "inset" | "bevel" | "shrinkFatten" | "extrudeNormals" | "extrudeIndividual" {
+  return (
+    kind === "extrude" ||
+    kind === "inset" ||
+    kind === "bevel" ||
+    kind === "shrinkFatten" ||
+    kind === "extrudeNormals" ||
+    kind === "extrudeIndividual"
+  );
+}
 
 function trimFactor(n: number): string {
   return (Math.round(n * 100) / 100).toString();
@@ -418,6 +460,9 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     if (kind === "knife") return this.beginKnife(beforeSnap);
     if (kind === "slide" || kind === "vslide") return this.beginSlide(kind, beforeSnap);
     if (kind === "extrude") return this.beginExtrude(beforeSnap);
+    if (kind === "shrinkfatten") return this.beginShrinkFatten(beforeSnap);
+    if (kind === "extrudenormals") return this.beginExtrudeNormals(beforeSnap);
+    if (kind === "extrudeindividual") return this.beginExtrudeIndividual(beforeSnap);
     if (kind === "inset") return this.beginInset(beforeSnap);
     return this.beginBevel(beforeSnap);
   }
@@ -436,14 +481,16 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       pointer,
       pivotWorld,
       pivotScreen: this.project(pivotWorld) ?? pointer,
-      axis: null,
+      constraint: null,
+      effPointer: pointer,
+      precise: false,
       customAxis,
       typed: "",
       snap: false,
       ctrl: false,
       snapOn: false,
       propCircle: null,
-      axisLine: null,
+      axisLines: [],
     };
   }
 
@@ -474,18 +521,43 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     );
   }
 
+  private localPointToWorld(node: ModelNode, obj: THREE.Object3D, p: Vec3): THREE.Vector3 {
+    const ppu = this.ppu();
+    const piv = node.transform.pivot;
+    return new THREE.Vector3((p[0] - piv[0]) / ppu, (p[1] - piv[1]) / ppu, (p[2] - piv[2]) / ppu).applyMatrix4(
+      obj.matrixWorld
+    );
+  }
+
   private pivotOfVertices(node: ModelNode, obj: THREE.Object3D, verts: number[]): THREE.Vector3 | null {
     if (!node.mesh) return null;
     const c = computeVerticesCentroid(node.mesh.vertices, verts);
     if (!c) return null;
-    const space = this.meshSpace(obj, node);
-    const piv = c;
-    const ppu = space.ppu;
-    return new THREE.Vector3(
-      (piv[0] - node.transform.pivot[0]) / ppu,
-      (piv[1] - node.transform.pivot[1]) / ppu,
-      (piv[2] - node.transform.pivot[2]) / ppu
-    ).applyMatrix4(obj.matrixWorld);
+    return this.localPointToWorld(node, obj, c);
+  }
+
+  /** The header's Pivot Point for R / S; Individual Origins reports Median here (islands pivot on their own). */
+  private pivotSetting(): PivotPointMode {
+    return useEditorStore.getState().studio3d.pivotPoint;
+  }
+
+  /** Edit Mode pivot of a selection for the header's Pivot Point (Median / Active / Bounding Box). */
+  private editPivot(node: ModelNode, obj: THREE.Object3D, verts: number[]): THREE.Vector3 | null {
+    const mode = this.pivotSetting();
+    if (!node.mesh || mode === "median" || mode === "individual") return this.pivotOfVertices(node, obj, verts);
+    const eng = pixelEngine.model3d;
+    const pts = verts.map((v) => node.mesh!.vertices[v]).filter((p): p is Vec3 => !!p);
+    const gran = eng.selectionGranularity;
+    const active =
+      gran === "object"
+        ? null
+        : activeElementPoint(node.mesh, gran, {
+            vertices: eng.selectedVertices[node.id] ?? [],
+            edges: eng.selectedEdges[node.id] ?? [],
+            faces: eng.selectedFaces[node.id] ?? [],
+          });
+    const p = pivotOfPoints(mode, pts, active);
+    return p ? this.localPointToWorld(node, obj, p) : null;
   }
 
   private beginEditTransform(kind: "grab" | "rotate" | "scale", beforeSnap: string): string | null {
@@ -494,7 +566,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     const { node, obj } = target;
     const verts = this.affectedVertices(node);
     if (verts.length === 0) return "Nothing selected — click elements or press A to select all";
-    const pivot = this.pivotOfVertices(node, obj, verts);
+    const pivot = this.editPivot(node, obj, verts);
     if (!pivot || !node.mesh) return "Nothing selected";
     const session = this.makeSession(kind, beforeSnap, pivot, null);
     session.edit = {
@@ -505,6 +577,23 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       space: this.meshSpace(obj, node),
       visMesh: visibleMesh(node),
     };
+    if (kind !== "grab" && this.pivotSetting() === "individual") {
+      const eng = pixelEngine.model3d;
+      const gran = eng.selectionGranularity;
+      if (gran !== "object") {
+        const islands = selectionIslands(node.mesh, gran, {
+          vertices: eng.selectedVertices[node.id] ?? [],
+          edges: eng.selectedEdges[node.id] ?? [],
+          faces: eng.selectedFaces[node.id] ?? [],
+        });
+        if (islands.length > 1) {
+          session.edit.islands = islands.map((vertices) => ({
+            vertices,
+            pivotWorld: toVec3(this.pivotOfVertices(node, obj, vertices) ?? pivot),
+          }));
+        }
+      }
+    }
     this.begin(session);
     return null;
   }
@@ -548,9 +637,15 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       objects.push(this.makeObjectTarget(node, obj));
     }
     if (objects.length === 0) return "Select an unlocked node first";
-    const pivot = new THREE.Vector3();
-    for (const o of objects) pivot.add(new THREE.Vector3().setFromMatrixPosition(o.baseWorld));
-    pivot.multiplyScalar(1 / objects.length);
+    const origins = objects.map((o) => toVec3(new THREE.Vector3().setFromMatrixPosition(o.baseWorld)));
+    const mode = this.pivotSetting();
+    const activeObj = objects.find((o) => o.node.id === engine.activeNodeId);
+    const activeOrigin = activeObj ? toVec3(new THREE.Vector3().setFromMatrixPosition(activeObj.baseWorld)) : null;
+    const pv = pivotOfPoints(mode === "individual" ? "median" : mode, origins, activeOrigin) ?? [0, 0, 0];
+    const pivot = new THREE.Vector3(pv[0], pv[1], pv[2]);
+    if (kind !== "grab" && mode === "individual") {
+      for (const o of objects) o.ownPivot = new THREE.Vector3().setFromMatrixPosition(o.baseWorld);
+    }
     const session = this.makeSession(kind, beforeSnap, pivot, null);
     session.objects = objects;
     // Unselected nodes that proportional editing may drag along (their base state is captured now).
@@ -838,6 +933,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     const pivotVerts = this.affectedVertices(node);
     const pivot = this.pivotOfVertices(node, obj, pivotVerts);
     if (!pivot) return "Nothing selected";
+    const bevelState = { segments: MIN_BEVEL_SEGMENTS };
     const scalar = this.captureScalarBase(node, obj, (value) => {
       const n = engine.getNode(node.id);
       const s = scalar!;
@@ -850,7 +946,8 @@ export class ModalOperatorController implements ModalBridgeHandlers {
         engine.selectedFaces[node.id] = [...s.baseFaces];
         return;
       }
-      const res = gran === "edge" ? bevelEdges(s.baseMesh, edges, value) : bevelVertices(s.baseMesh, verts, value);
+      const res =
+        gran === "edge" ? bevelEdges(s.baseMesh, edges, value, bevelState.segments) : bevelVertices(s.baseMesh, verts, value);
       n.mesh = res.mesh;
       engine.selectedVertices[node.id] = [];
       engine.selectedEdges[node.id] = [];
@@ -859,6 +956,82 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     });
     if (!scalar) return "Bevel failed";
     const session = this.makeSession("bevel", beforeSnap, pivot, null);
+    session.scalar = scalar;
+    // Only edge bevels have a rounded profile; the wheel / PageUp / PageDown change its segments.
+    if (gran === "edge") session.bevel = bevelState;
+    this.begin(session);
+    return null;
+  }
+
+  /** Alt+S: moves the selected vertices along their averaged vertex normals (negative shrinks). */
+  private beginShrinkFatten(beforeSnap: string): string | null {
+    const engine = pixelEngine.model3d;
+    const target = this.activeEditableMesh();
+    if (target.error !== null) return target.error;
+    const { node, obj } = target;
+    const verts = this.affectedVertices(node);
+    if (verts.length === 0) return "Nothing selected — select the vertices, edges or faces to shrink / fatten";
+    const pivot = this.pivotOfVertices(node, obj, verts);
+    if (!pivot) return "Nothing selected";
+    const scalar = this.captureScalarBase(node, obj, (value) => {
+      const n = engine.getNode(node.id);
+      if (!n) return;
+      n.mesh = shrinkFatten(scalar!.baseMesh, verts, value);
+    });
+    if (!scalar) return "Shrink/Fatten failed";
+    const session = this.makeSession("shrinkFatten", beforeSnap, pivot, null);
+    session.scalar = scalar;
+    this.begin(session);
+    return null;
+  }
+
+  /** Alt+E > Extrude Faces Along Normals: region extrude, then fatten along the vertex normals. */
+  private beginExtrudeNormals(beforeSnap: string): string | null {
+    const engine = pixelEngine.model3d;
+    if (engine.selectionGranularity !== "face") return "Extrude along normals works on faces — press 3 for face select";
+    const target = this.activeEditableMesh();
+    if (target.error !== null) return target.error;
+    const { node, obj } = target;
+    const faceIds = [...(engine.selectedFaces[node.id] ?? [])];
+    if (faceIds.length === 0) return "Select one or more faces to extrude";
+    const pivot = this.pivotOfVertices(node, obj, this.affectedVertices(node));
+    if (!pivot) return "Nothing selected";
+    const scalar = this.captureScalarBase(node, obj, (value) => {
+      const n = engine.getNode(node.id);
+      if (!n) return;
+      const res = extrudeFaces(scalar!.baseMesh, faceIds, 0);
+      const caps = new Set(res.extrudedFaceIds);
+      const verts = collectAffectedVertexIndices(res.mesh, "face", [], [], res.extrudedFaceIds);
+      n.mesh = shrinkFatten(res.mesh, verts, value, caps);
+      engine.selectedFaces[node.id] = res.extrudedFaceIds;
+    });
+    if (!scalar) return "Extrude failed";
+    const session = this.makeSession("extrudeNormals", beforeSnap, pivot, null);
+    session.scalar = scalar;
+    this.begin(session);
+    return null;
+  }
+
+  /** Alt+E > Extrude Individual Faces: every face lifts off on its own along its own normal. */
+  private beginExtrudeIndividual(beforeSnap: string): string | null {
+    const engine = pixelEngine.model3d;
+    if (engine.selectionGranularity !== "face") return "Individual extrude works on faces — press 3 for face select";
+    const target = this.activeEditableMesh();
+    if (target.error !== null) return target.error;
+    const { node, obj } = target;
+    const faceIds = [...(engine.selectedFaces[node.id] ?? [])];
+    if (faceIds.length === 0) return "Select one or more faces to extrude";
+    const pivot = this.pivotOfVertices(node, obj, this.affectedVertices(node));
+    if (!pivot) return "Nothing selected";
+    const scalar = this.captureScalarBase(node, obj, (value) => {
+      const n = engine.getNode(node.id);
+      if (!n) return;
+      const res = extrudeIndividualFaces(scalar!.baseMesh, faceIds, value);
+      n.mesh = res.mesh;
+      engine.selectedFaces[node.id] = res.extrudedFaceIds;
+    });
+    if (!scalar) return "Extrude failed";
+    const session = this.makeSession("extrudeIndividual", beforeSnap, pivot, null);
     session.scalar = scalar;
     this.begin(session);
     return null;
@@ -913,7 +1086,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     window.removeEventListener("wheel", this.onSessionWheel, true);
     // The right-click that cancels is followed by a contextmenu event: keep suppressing it briefly.
     window.setTimeout(() => window.removeEventListener("contextmenu", this.onContextMenu, true), 300);
-    if (s?.axisLine) this.removeAxisLine(s.axisLine);
+    if (s) for (const line of s.axisLines) this.removeAxisLine(line);
     if (s?.propCircle) this.removeAxisLine(s.propCircle);
     this.ctx.setSnapIndicator(null);
     this.unlockInput();
@@ -933,7 +1106,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
 
   /** Feeds the Last Operation panel after a confirmed extrude / inset / bevel. */
   private recordLastOp(s: ModalSession, label: string): void {
-    if (s.kind !== "extrude" && s.kind !== "inset" && s.kind !== "bevel") {
+    if (!isRecordedModal(s.kind)) {
       clearLastOperation();
       return;
     }
@@ -1013,8 +1186,10 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       params = { distance: (dx * nx + dy * ny + dz * nz) / (len * cnt) };
     } else if (s.kind === "inset") {
       params = { thickness: s.scalar?.lastValue ?? 0, depth: 0 };
+    } else if (s.kind === "shrinkFatten" || s.kind === "extrudeNormals" || s.kind === "extrudeIndividual") {
+      params = { distance: s.scalar?.lastValue ?? 0 };
     } else {
-      params = { width: s.scalar?.lastValue ?? 0 };
+      params = { width: s.scalar?.lastValue ?? 0, segments: s.bevel?.segments ?? 1 };
     }
     for (const k of Object.keys(params)) params[k] = Math.round(params[k] * 1000) / 1000;
     recordLastOperation({
@@ -1042,16 +1217,58 @@ export class ModalOperatorController implements ModalBridgeHandlers {
   // Applying
   // -------------------------------------------------------------------------
 
+  /** Axis / plane constraint for the session in world space (a constraint key overrides the extrude normal). */
+  private activeConstraint(s: ModalSession): { axis: Vec3 | null; planeNormal: Vec3 | null; lines: Array<{ dir: Vec3; name: ModalAxis | null }> } {
+    if (s.constraint) {
+      s.frames ??= this.computeFrames(s);
+      return resolveConstraint(s.constraint, s.frames);
+    }
+    return {
+      axis: s.customAxis,
+      planeNormal: null,
+      lines: s.customAxis ? [{ dir: s.customAxis, name: null }] : [],
+    };
+  }
+
+  /** World-space Local and Normal orientation frames for the session's target. */
+  private computeFrames(s: ModalSession): OrientationFrames {
+    const obj = s.edit?.nodeObj ?? s.objects?.find((o) => o.node.id === pixelEngine.model3d.activeNodeId)?.obj ?? s.objects?.[0]?.obj;
+    let local: OrientationFrame | null = null;
+    if (obj) {
+      obj.updateMatrixWorld(true);
+      const axes = [0, 1, 2].map((i) => {
+        const col = new THREE.Vector3().setFromMatrixColumn(obj.matrixWorld, i).normalize();
+        return toVec3(col);
+      });
+      local = [axes[0], axes[1], axes[2]];
+    }
+    let normal: OrientationFrame | null = null;
+    if (s.edit && obj) {
+      const normals = averagedVertexNormals(s.edit.baseMesh);
+      let sum: Vec3 = [0, 0, 0];
+      for (const v of s.edit.vertexIndices) {
+        const n = normals.get(v);
+        if (n) sum = [sum[0] + n[0], sum[1] + n[1], sum[2] + n[2]];
+      }
+      if (vec3Length(sum) > 1e-9) {
+        const nm = new THREE.Matrix3().getNormalMatrix(obj.matrixWorld);
+        const world = safeNormalize(toVec3(new THREE.Vector3(...sum).applyMatrix3(nm)));
+        if (world) normal = buildNormalFrame(world);
+      }
+    }
+    return { local, normal };
+  }
+
   private resolveOp(s: ModalSession): ResolvedModalOp {
     const kind = s.kind === "extrude" ? "grab" : (s.kind as "grab" | "rotate" | "scale");
-    const axisName = s.axis;
-    const axisVec: Vec3 | null = axisName ? MODAL_AXIS_VECTORS[axisName] : s.customAxis;
+    const c = this.activeConstraint(s);
     return resolveModalOp({
       kind,
       pivotScreen: s.pivotScreen,
       startPointer: s.startPointer,
-      pointer: s.pointer,
-      axis: axisVec,
+      pointer: s.effPointer,
+      axis: c.axis,
+      planeNormal: c.planeNormal,
       typed: s.typed,
       snap: s.snap,
       snapPx: this.snapPx(),
@@ -1067,10 +1284,11 @@ export class ModalOperatorController implements ModalBridgeHandlers {
 
     if (s.scalar) {
       const sc = s.scalar;
-      const value = resolveDistanceValue({
+      const resolve = s.kind === "bevel" || s.kind === "inset" ? resolveDistanceValue : resolveSignedDistanceValue;
+      const value = resolve({
         pivotScreen: s.pivotScreen,
         startPointer: s.startPointer,
-        pointer: s.pointer,
+        pointer: s.effPointer,
         typed: s.typed,
         snap: s.snap,
         snapPx: this.snapPx(),
@@ -1081,8 +1299,11 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       sc.lastValue = value;
       const node = engine.getNode(sc.nodeId);
       if (node) this.refreshGeometry(sc.nodeObj, node);
+      const extras: string[] = [];
+      if (s.bevel) extras.push(`${s.bevel.segments} segment${s.bevel.segments === 1 ? "" : "s"} (wheel)`);
+      if (s.precise) extras.push("precision");
       this.ctx.setHud(
-        formatModalHud({ kind: s.kind, axis: null, typed: s.typed, value, snap: s.snap })
+        formatModalHud({ kind: s.kind, axis: null, typed: s.typed, value, snap: s.snap, extras })
       );
       return;
     }
@@ -1095,26 +1316,26 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     const op = this.resolveOpWithSnap(s);
     const prop = this.proportionalWeights(s);
     let objProp: Map<string, number> | null = null;
+    let clipping: ReturnType<typeof mirrorClipPlanes> = [];
     if (s.edit) {
       const node = engine.getNode(s.edit.nodeId);
       if (node) {
-        node.mesh = prop
-          ? transformMeshVerticesProportional(
-              s.edit.baseMesh,
-              s.edit.vertexIndices,
-              prop,
-              s.edit.space,
-              op,
-              toVec3(s.pivotWorld)
-            )
-          : transformMeshVerticesByOp(
-              s.edit.baseMesh,
-              s.edit.vertexIndices,
-              s.edit.space,
-              op,
-              toVec3(s.pivotWorld)
-            );
-        this.refreshGeometry(s.edit.nodeObj, node);
+        const edit = s.edit;
+        if (edit.islands && op.kind !== "grab") {
+          // Individual Origins: each island transforms about its own center.
+          let mesh = edit.baseMesh;
+          for (const island of edit.islands) {
+            mesh = transformMeshVerticesByOp(mesh, island.vertices, edit.space, op, island.pivotWorld);
+          }
+          node.mesh = mesh;
+        } else {
+          node.mesh = prop
+            ? transformMeshVerticesProportional(edit.baseMesh, edit.vertexIndices, prop, edit.space, op, toVec3(s.pivotWorld))
+            : transformMeshVerticesByOp(edit.baseMesh, edit.vertexIndices, edit.space, op, toVec3(s.pivotWorld));
+        }
+        clipping = mirrorClipPlanes(node.modifiers, node.transform.pivot);
+        if (clipping.length > 0 && node.mesh) clipVerticesToPlanes(edit.baseMesh.vertices, node.mesh.vertices, clipping);
+        this.refreshGeometry(edit.nodeObj, node);
       }
     } else if (s.objects) {
       objProp = this.objectProportionalWeights(s);
@@ -1122,15 +1343,18 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       for (const t of extra) t.weight = objProp?.get(t.node.id) ?? 0;
       this.applyToObjects([...s.objects, ...extra], op, s.pivotWorld);
     }
+    const hudExtras = this.hudExtras(s, prop !== null || objProp !== null);
+    if (clipping.length > 0) hudExtras.push("Clipping");
     this.ctx.setHud(
       formatModalHud({
         kind: s.kind,
-        axis: s.axis,
-        normalAxis: s.axis === null && s.customAxis !== null,
+        axis: null,
+        constraintLabel: s.constraint ? constraintLabel(s.constraint) : undefined,
+        normalAxis: s.constraint === null && s.customAxis !== null,
         typed: s.typed,
         op,
         snap: s.snap,
-        extras: this.hudExtras(s, prop !== null || objProp !== null),
+        extras: hudExtras,
       })
     );
     this.syncPropCircle(s, prop !== null || objProp !== null, op);
@@ -1185,10 +1409,9 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       project,
     });
     let t = snapTranslation(source, hit.point);
-    if (s.axis) {
-      const a = MODAL_AXIS_VECTORS[s.axis];
-      t = vec3Scale(a, vec3Dot(t, a));
-    }
+    const c = this.activeConstraint(s);
+    if (c.axis) t = vec3Scale(c.axis, vec3Dot(t, c.axis));
+    else if (c.planeNormal) t = [0, 1, 2].map((i) => t[i] - c.planeNormal![i] * vec3Dot(t, c.planeNormal!)) as Vec3;
     this.ctx.setSnapIndicator(hit.point);
     return { kind: "grab", translation: t, valuePx: vec3Length(t) * this.ppu() };
   }
@@ -1221,7 +1444,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
   private proportionalWeights(s: ModalSession): Map<number, number> | null {
     const st = useEditorStore.getState().studio3d;
     const edit = s.edit;
-    if (!st.proportional || !edit || s.scalar || s.slide) return null;
+    if (!st.proportional || !edit || s.scalar || s.slide || edit.islands) return null;
     if (s.kind !== "grab" && s.kind !== "rotate" && s.kind !== "scale") return null;
     const key = `${st.proportionalSize}|${st.proportionalFalloff}|${st.proportionalConnected}`;
     if (s.prop?.key === key) return s.prop.weights;
@@ -1267,6 +1490,9 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     if (s.snapOn && this.isGrabLike(s) && st.snapTarget !== "increment") {
       out.push(`Snap ${snapTargetLabel(st.snapTarget)}`);
     }
+    if (s.precise) out.push("precision");
+    if (s.edit?.islands && s.kind !== "grab") out.push("Individual Origins");
+    else if (s.objects?.some((o) => o.ownPivot)) out.push("Individual Origins");
     if (proportional) {
       out.push(
         `PE ${falloffLabel(st.proportionalFalloff)} ${trimFactor(st.proportionalSize)} px${st.proportionalConnected ? " connected" : ""}`
@@ -1325,12 +1551,21 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
-    if (e.deltaY !== 0) this.adjustProportionalSize(s, e.deltaY < 0);
+    if (e.deltaY === 0) return;
+    if (s.bevel) this.adjustBevelSegments(s, e.deltaY < 0);
+    else this.adjustProportionalSize(s, e.deltaY < 0);
   };
 
-  private applyToObjects(objects: ObjectTarget[], op: ResolvedModalOp, pivot: THREE.Vector3): void {
+  /** Bevel: wheel / PageUp / PageDown change the number of profile segments (1..6). */
+  private adjustBevelSegments(s: ModalSession, more: boolean): void {
+    if (!s.bevel) return;
+    s.bevel.segments = Math.max(MIN_BEVEL_SEGMENTS, Math.min(MAX_BEVEL_SEGMENTS, s.bevel.segments + (more ? 1 : -1)));
+    this.update();
+  }
+
+  private applyToObjects(objects: ObjectTarget[], op: ResolvedModalOp, sharedPivot: THREE.Vector3): void {
     const ppu = this.ppu();
-    const matrixFor = (op: ResolvedModalOp): THREE.Matrix4 => {
+    const matrixFor = (op: ResolvedModalOp, pivot: THREE.Vector3): THREE.Matrix4 => {
     const opMatrix = new THREE.Matrix4();
     if (op.kind === "grab") {
       opMatrix.makeTranslation(op.translation[0], op.translation[1], op.translation[2]);
@@ -1338,13 +1573,15 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       const about = new THREE.Matrix4();
       if (op.kind === "rotate") {
         about.makeRotationAxis(new THREE.Vector3(...op.axis).normalize(), op.angleRad);
-      } else if (op.axis) {
-        const k = new THREE.Vector3(...op.axis).normalize();
-        const f = op.factor - 1;
+      } else if (op.axis || op.planeNormal) {
+        // Axis: scale along k only. Plane lock: scale everything except along k.
+        const k = new THREE.Vector3(...(op.axis ?? op.planeNormal!)).normalize();
+        const f = op.axis ? op.factor - 1 : 1 - op.factor;
+        const base = op.axis ? 1 : op.factor;
         about.set(
-          1 + f * k.x * k.x, f * k.x * k.y, f * k.x * k.z, 0,
-          f * k.y * k.x, 1 + f * k.y * k.y, f * k.y * k.z, 0,
-          f * k.z * k.x, f * k.z * k.y, 1 + f * k.z * k.z, 0,
+          base + f * k.x * k.x, f * k.x * k.y, f * k.x * k.z, 0,
+          f * k.y * k.x, base + f * k.y * k.y, f * k.y * k.z, 0,
+          f * k.z * k.x, f * k.z * k.y, base + f * k.z * k.z, 0,
           0, 0, 0, 1
         );
       } else {
@@ -1358,7 +1595,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
 
     return opMatrix;
     };
-    const fullMatrix = matrixFor(op);
+    const fullMatrix = matrixFor(op, sharedPivot);
 
     for (const t of objects) {
       const w = t.weight ?? 1;
@@ -1381,7 +1618,12 @@ export class ModalOperatorController implements ModalBridgeHandlers {
         continue;
       }
       if (t.weight !== undefined) t.touched = true;
-      const newWorld = (w < 1 ? matrixFor(weightedOp(op, w)) : fullMatrix).clone().multiply(t.baseWorld);
+      const opMatrix = t.ownPivot
+        ? matrixFor(w < 1 ? weightedOp(op, w) : op, t.ownPivot)
+        : w < 1
+          ? matrixFor(weightedOp(op, w), sharedPivot)
+          : fullMatrix;
+      const newWorld = opMatrix.clone().multiply(t.baseWorld);
       const parent = t.obj.parent;
       if (parent) parent.updateMatrixWorld(true);
       const local = parent
@@ -1410,33 +1652,26 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     const s = this.session;
     const scene = this.ctx.getScene();
     if (!s || !scene) return;
-    if (s.axisLine) {
-      this.removeAxisLine(s.axisLine);
-      s.axisLine = null;
-    }
+    for (const line of s.axisLines) this.removeAxisLine(line);
+    s.axisLines = [];
     if (s.scalar || s.slide) return;
-    let dir: Vec3 | null = null;
-    let color = 0xf5b041;
-    if (s.axis) {
-      dir = MODAL_AXIS_VECTORS[s.axis];
-      color = MODAL_AXIS_COLORS[s.axis];
-    } else if (s.customAxis) {
-      dir = s.customAxis;
-    }
-    if (!dir) return;
     const p = s.pivotWorld;
-    const geo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(p.x - dir[0] * 500, p.y - dir[1] * 500, p.z - dir[2] * 500),
-      new THREE.Vector3(p.x + dir[0] * 500, p.y + dir[1] * 500, p.z + dir[2] * 500),
-    ]);
-    const line = new THREE.Line(
-      geo,
-      new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.9 })
-    );
-    line.renderOrder = 30;
-    line.frustumCulled = false;
-    scene.add(line);
-    s.axisLine = line;
+    // One line for an axis lock, two for a plane lock; amber for the extrude normal.
+    for (const { dir, name } of this.activeConstraint(s).lines) {
+      const color = name ? MODAL_AXIS_COLORS[name] : 0xf5b041;
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(p.x - dir[0] * 500, p.y - dir[1] * 500, p.z - dir[2] * 500),
+        new THREE.Vector3(p.x + dir[0] * 500, p.y + dir[1] * 500, p.z + dir[2] * 500),
+      ]);
+      const line = new THREE.Line(
+        geo,
+        new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.9 })
+      );
+      line.renderOrder = 30;
+      line.frustumCulled = false;
+      scene.add(line);
+      s.axisLines.push(line);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1466,7 +1701,15 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       this.update();
       return;
     }
-    if (e.key === "Shift" || e.key === "Alt") return;
+    if (e.key === "Shift") {
+      // Precision drag: pointer motion counts a tenth while Shift is held.
+      if (!s.precise) {
+        s.precise = true;
+        this.update();
+      }
+      return;
+    }
+    if (e.key === "Alt") return;
 
     const st = useEditorStore.getState();
     // Shift+Tab toggles snapping, O proportional editing, Alt+O connected-only, PageUp/PageDown the radius.
@@ -1483,13 +1726,15 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       return;
     }
     if ((e.key === "PageUp" || e.key === "PageDown") && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      this.adjustProportionalSize(s, e.key === "PageUp");
+      if (s.bevel) this.adjustBevelSegments(s, e.key === "PageUp");
+      else this.adjustProportionalSize(s, e.key === "PageUp");
       return;
     }
 
     const lower = e.key.toLowerCase();
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !s.scalar && !s.slide && (lower === "x" || lower === "y" || lower === "z")) {
-      s.axis = s.axis === lower ? null : lower;
+      // X / Y / Z: axis lock; Shift = plane lock; again = Local / Normal; a third press clears.
+      s.constraint = nextConstraint(s.constraint, lower, e.shiftKey, st.studio3d.transformOrientation, !!s.edit);
       this.syncAxisLine();
       this.update();
       return;
@@ -1517,6 +1762,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       this.refreshSnapFlags(s);
       this.update();
     }
+    if (e.key === "Shift") s.precise = false;
   };
 
   private readonly onSessionPointerDown = (e: PointerEvent) => {
@@ -1534,7 +1780,10 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     const rect = this.hostRect();
     if (!rect) return;
     this.lastClient = [e.clientX, e.clientY];
-    s.pointer = [e.clientX - rect.left, e.clientY - rect.top];
+    const raw: Vec2 = [e.clientX - rect.left, e.clientY - rect.top];
+    s.precise = e.shiftKey;
+    s.effPointer = advancePrecisionPointer(s.effPointer, s.pointer, raw, s.precise);
+    s.pointer = raw;
     s.ctrl = e.ctrlKey || e.metaKey;
     this.refreshSnapFlags(s);
     this.update();
@@ -1587,7 +1836,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     s.kind = plan.mode === "vertex" ? "vslide" : "slide";
     s.slide = { plan, choice: new Map(), factor: 0 };
     s.typed = "";
-    s.axis = null;
+    s.constraint = null;
     s.startPointer = s.pointer;
     this.syncAxisLine();
     this.update();

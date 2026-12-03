@@ -14,6 +14,8 @@ export interface MaterialSyncInput {
   materials: readonly ModelMaterial[];
   shadingMode: ShadingMode;
   cullBackfacesInView: boolean;
+  /** Face Orientation overlay: front faces blue, back faces red (replaces every material). */
+  faceOrientation?: boolean;
   layers: readonly LayerItem[];
   currentFrame: number;
   canvasWidth: number;
@@ -565,6 +567,7 @@ export class RetroMaterialCache {
     const materialById = new Map<string, THREE.Material>();
     const textureSizeByMaterialId = new Map<string, MaterialTextureInfo>();
     const desiredKind = expectedMaterialKind(input.shadingMode);
+    const orientation = input.faceOrientation ? this.getFaceOrientationMaterial() : null;
 
     for (const matDef of input.materials) {
       const albedoSlot = this.resolveAlbedoSlot(matDef, input);
@@ -580,6 +583,11 @@ export class RetroMaterialCache {
           : THREE.FrontSide;
       const alphaTest = matDef.alphaTest > 0 ? matDef.alphaTest : 0;
 
+      if (orientation) {
+        materialById.set(matDef.id, orientation);
+        continue;
+      }
+
       let cached = this.materials.get(matDef.id);
       if (!cached || cached.kind !== desiredKind) {
         if (cached) {
@@ -589,7 +597,7 @@ export class RetroMaterialCache {
         if (desiredKind === "solid") {
           instance = new THREE.MeshLambertMaterial({
             color: SOLID_VIEW_COLOR,
-            flatShading: true,
+            flatShading: false,
             side: THREE.DoubleSide,
           });
         } else if (desiredKind === "basic") {
@@ -599,19 +607,19 @@ export class RetroMaterialCache {
         } else if (desiredKind === "lambert") {
           instance = new THREE.MeshLambertMaterial({
             vertexColors: true,
-            flatShading: true,
+            flatShading: false,
           });
         } else if (desiredKind === "ps1") {
           const ps1Mat = new THREE.MeshLambertMaterial({
             vertexColors: true,
-            flatShading: true,
+            flatShading: false,
           });
           applyPs1ShaderPatches(ps1Mat);
           instance = ps1Mat;
         } else {
           instance = new THREE.MeshStandardMaterial({
             vertexColors: true,
-            flatShading: true,
+            flatShading: false,
             roughness: 0.9,
             metalness: 0.0,
           });
@@ -642,7 +650,7 @@ export class RetroMaterialCache {
       m.map = albedoSlot.texture;
 
       if (m instanceof THREE.MeshStandardMaterial) {
-        m.flatShading = true;
+        m.flatShading = false;
         m.roughness = 0.9;
         m.metalness = 0.0;
         if (matDef.usePbrMaps && this.normalSlot) {
@@ -659,7 +667,7 @@ export class RetroMaterialCache {
           m.emissive.setHex(0x000000);
         }
       } else if (m instanceof THREE.MeshLambertMaterial) {
-        m.flatShading = true;
+        m.flatShading = false;
         if (matDef.usePbrMaps && this.emissionSlot) {
           m.emissiveMap = this.emissionSlot.texture;
           m.emissive.setHex(0xffffff);
@@ -675,6 +683,24 @@ export class RetroMaterialCache {
     }
 
     return { materialById, textureSizeByMaterialId };
+  }
+
+  private faceOrientationMaterial: THREE.ShaderMaterial | null = null;
+
+  /** Blender-style Face Orientation: blue where the front faces the camera, red where the back does. */
+  private getFaceOrientationMaterial(): THREE.ShaderMaterial {
+    if (!this.faceOrientationMaterial) {
+      this.faceOrientationMaterial = new THREE.ShaderMaterial({
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: 2,
+        polygonOffsetUnits: 2,
+        vertexShader: "void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+        fragmentShader:
+          "void main() { gl_FragColor = gl_FrontFacing ? vec4(0.13, 0.35, 0.85, 1.0) : vec4(0.85, 0.15, 0.15, 1.0); }",
+      });
+    }
+    return this.faceOrientationMaterial;
   }
 
   private resolveAlbedoSlot(
@@ -771,6 +797,8 @@ export class RetroMaterialCache {
   }
 
   dispose(): void {
+    this.faceOrientationMaterial?.dispose();
+    this.faceOrientationMaterial = null;
     for (const entry of this.materials.values()) {
       entry.instance.dispose();
     }

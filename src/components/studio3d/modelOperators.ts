@@ -1,6 +1,13 @@
 import {
+  deleteMeshElementsAs,
   deselectAllElements,
-  deleteSelectedMeshElements,
+  dissolveSelectedElements,
+  flipNormalsSelected,
+  hasEditSelection,
+  mergeSelected,
+  mergeSelectedByDistance,
+  recalculateNormalsSelected,
+  shadeSelected,
   duplicateSelectedElements,
   duplicateSelectedObjects,
   fillOrBridgeSelectedElements,
@@ -15,7 +22,6 @@ import {
   trisToQuadsSelected,
   triangulateSelected,
   selectFacesBySidesAction,
-  mergeSelectedAtCenter,
   revealHiddenElements,
   selectAllElements,
   selectLinkedFromSelection,
@@ -163,6 +169,37 @@ export function deleteSelectedObjects(): void {
   say(`Deleted ${ids.length} object(s)`);
 }
 
+/** X (Edit Mode): the Delete menu at the mouse (Vertices, Edges, Faces, Only Faces, Dissolve ...). */
+export function openDeleteMenu(): void {
+  if (!hasEditSelection()) {
+    say("Nothing selected to delete");
+    return;
+  }
+  openViewportPopupAtMouse("delete");
+}
+
+/** M: the Merge menu at the mouse. */
+export function openMergeMenu(): void {
+  if (!hasEditSelection()) {
+    say("Select the vertices to merge first");
+    return;
+  }
+  openViewportPopupAtMouse("merge");
+}
+
+/** Alt+E: the Extrude menu at the mouse. */
+export function openExtrudeMenu(): void {
+  openViewportPopupAtMouse("extrude");
+}
+
+/** Face Orientation overlay (front blue, back red) on / off. */
+export function toggleFaceOrientation(): void {
+  const st = useEditorStore.getState();
+  const next = !st.studio3d.faceOrientation;
+  st.patchStudio3D({ faceOrientation: next });
+  say(next ? "Face Orientation overlay on — blue is front, red is back" : "Face Orientation overlay off");
+}
+
 /** Shift+A: the Add menu at the mouse. */
 export function openAddMenu(): void {
   openViewportPopupAtMouse("add");
@@ -190,8 +227,30 @@ export const MODEL_OPERATORS: ModelOperator[] = [
   { id: "vertexSlide", title: "Vertex Slide", category: "Edit Mode", shortcut: "Shift+V", keywords: ["slide", "move along"], run: () => startModelModal("vslide") },
   { id: "proportional", title: "Toggle Proportional Editing", category: "Edit Mode", shortcut: "O", keywords: ["falloff", "soft", "influence"], run: toggleProportionalEditing },
   { id: "proportionalConnected", title: "Toggle Proportional Connected Only", category: "Edit Mode", shortcut: "Alt+O", keywords: ["falloff", "geodesic", "edges"], run: toggleProportionalConnected },
-  { id: "merge", title: "Merge at Center", category: "Edit Mode", shortcut: "M", keywords: ["weld"], run: mergeSelectedAtCenter },
-  { id: "delete", title: "Delete Elements", category: "Edit Mode", shortcut: "X", keywords: ["remove"], run: () => { if (!deleteSelectedMeshElements()) say("Nothing selected to delete"); } },
+  { id: "merge", title: "Merge…", category: "Edit Mode", shortcut: "M", keywords: ["weld", "menu", "center", "collapse", "distance"], run: openMergeMenu },
+  { id: "mergeCenter", title: "Merge at Center", category: "Edit Mode", shortcut: "", keywords: ["weld", "join vertices"], run: () => mergeSelected("center") },
+  { id: "mergeFirst", title: "Merge at First", category: "Edit Mode", shortcut: "", keywords: ["weld", "join vertices"], run: () => mergeSelected("first") },
+  { id: "mergeLast", title: "Merge at Last", category: "Edit Mode", shortcut: "", keywords: ["weld", "join vertices", "active"], run: () => mergeSelected("last") },
+  { id: "mergeCollapse", title: "Collapse", category: "Edit Mode", shortcut: "", keywords: ["merge", "weld", "islands", "edges to vertices"], run: () => mergeSelected("collapse") },
+  { id: "mergeByDistance", title: "Merge by Distance", category: "Edit Mode", shortcut: "", keywords: ["remove doubles", "weld", "threshold", "merge"], run: mergeSelectedByDistance },
+  { id: "delete", title: "Delete…", category: "Edit Mode", shortcut: "X", keywords: ["remove", "menu", "dissolve"], run: openDeleteMenu },
+  { id: "deleteVertices", title: "Delete Vertices", category: "Edit Mode", shortcut: "", keywords: ["remove"], run: () => { deleteMeshElementsAs("vertices"); } },
+  { id: "deleteEdges", title: "Delete Edges", category: "Edit Mode", shortcut: "", keywords: ["remove"], run: () => { deleteMeshElementsAs("edges"); } },
+  { id: "deleteFaces", title: "Delete Faces", category: "Edit Mode", shortcut: "", keywords: ["remove"], run: () => { deleteMeshElementsAs("faces"); } },
+  { id: "deleteOnlyFaces", title: "Delete Only Faces", category: "Edit Mode", shortcut: "", keywords: ["remove", "keep edges", "wire"], run: () => { deleteMeshElementsAs("onlyFaces"); } },
+  { id: "dissolve", title: "Dissolve Selection", category: "Edit Mode", shortcut: "Ctrl+X", keywords: ["remove", "merge faces", "clean"], run: () => { dissolveSelectedElements(); } },
+  { id: "dissolveVertices", title: "Dissolve Vertices", category: "Edit Mode", shortcut: "", keywords: ["remove", "clean"], run: () => { dissolveSelectedElements("vertices"); } },
+  { id: "dissolveEdges", title: "Dissolve Edges", category: "Edit Mode", shortcut: "", keywords: ["remove", "edge loop", "merge faces"], run: () => { dissolveSelectedElements("edges"); } },
+  { id: "dissolveFaces", title: "Dissolve Faces", category: "Edit Mode", shortcut: "", keywords: ["remove", "merge faces", "join faces"], run: () => { dissolveSelectedElements("faces"); } },
+  { id: "shrinkFatten", title: "Shrink/Fatten", category: "Edit Mode", shortcut: "Alt+S", keywords: ["offset", "thicken", "inflate", "normals", "push", "pull"], run: () => startModelModal("shrinkfatten") },
+  { id: "extrudeMenu", title: "Extrude…", category: "Edit Mode", shortcut: "Alt+E", keywords: ["menu", "along normals", "individual", "faces"], run: openExtrudeMenu },
+  { id: "extrudeNormals", title: "Extrude Faces Along Normals", category: "Edit Mode", shortcut: "", keywords: ["region", "shrink fatten", "offset"], run: () => startModelModal("extrudenormals") },
+  { id: "extrudeIndividual", title: "Extrude Individual Faces", category: "Edit Mode", shortcut: "", keywords: ["spikes", "fingers", "stubs", "separate"], run: () => startModelModal("extrudeindividual") },
+  { id: "recalcNormals", title: "Recalculate Normals Outside", category: "Edit Mode", shortcut: "Shift+N", keywords: ["normals", "outward", "orient", "winding"], run: recalculateNormalsSelected },
+  { id: "flipNormals", title: "Flip Normals", category: "Edit Mode", shortcut: "", keywords: ["reverse", "winding", "invert faces"], run: flipNormalsSelected },
+  { id: "shadeSmooth", title: "Shade Smooth", category: "Model", shortcut: "", keywords: ["smooth shading", "normals", "round"], run: () => shadeSelected(true) },
+  { id: "shadeFlat", title: "Shade Flat", category: "Model", shortcut: "", keywords: ["flat shading", "faceted", "hard normals"], run: () => shadeSelected(false) },
+  { id: "faceOrientation", title: "Toggle Face Orientation", category: "Model", shortcut: "", keywords: ["overlay", "front", "back", "blue", "red", "normals"], run: toggleFaceOrientation },
   { id: "fill", title: "Fill / Bridge", category: "Edit Mode", shortcut: "F", keywords: ["face", "bridge"], run: fillOrBridgeSelectedElements },
   { id: "separate", title: "Separate Selection", category: "Edit Mode", shortcut: "P", keywords: ["split"], run: separateSelectedElements },
   { id: "duplicate", title: "Duplicate Geometry", category: "Edit Mode", shortcut: "Shift+D", keywords: ["copy"], run: duplicateAndGrab },
@@ -225,6 +284,9 @@ export const MODEL_OPERATORS: ModelOperator[] = [
 const EDIT_ONLY = new Set([
   "extrude", "inset", "bevel", "loopCut", "subdivide", "subdivideSmooth", "trisToQuads", "triangulate", "selectTriangles", "selectQuads", "knife", "spin", "edgeSlide", "vertexSlide", "merge", "delete", "fill", "separate", "hide",
   "hideUnselected", "reveal", "proportional", "proportionalConnected", "selectLinkedPick", "selectLinked", "grow", "shrink",
+  "mergeCenter", "mergeFirst", "mergeLast", "mergeCollapse", "mergeByDistance", "deleteVertices", "deleteEdges", "deleteFaces", "deleteOnlyFaces",
+  "dissolve", "dissolveVertices", "dissolveEdges", "dissolveFaces", "shrinkFatten", "extrudeMenu", "extrudeNormals", "extrudeIndividual",
+  "recalcNormals", "flipNormals",
 ]);
 const OBJECT_ONLY = new Set(["joinObjects", "duplicateObjects", "deleteObjects"]);
 

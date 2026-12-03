@@ -1,18 +1,28 @@
 import { pixelEngine } from "../document/PixelEngine.ts";
 import { useEditorStore } from "../../store/editorStore.ts";
 import { collectUniqueEdges, invertSelection } from "./boxSelect.ts";
-import { applyLastOperation, recordLastOperation, SPIN_DEFAULTS, TRIS_TO_QUADS_PARAMS } from "./lastOperation.ts";
+import { deleteByKind, DELETE_KIND_LABELS, type DeleteKind } from "./deleteOps.ts";
+import { dissolveEdges, dissolveFaces, dissolveVertices, type DissolveResult } from "./dissolve.ts";
+import {
+  applyLastOperation,
+  MERGE_BY_DISTANCE_DEFAULT,
+  recordLastOperation,
+  SPIN_DEFAULTS,
+  TRIS_TO_QUADS_PARAMS,
+} from "./lastOperation.ts";
+import { mergeSelection, MERGE_KIND_LABELS, type MergeKind } from "./mergeOps.ts";
+import { setFacesSmooth } from "./normalOps.ts";
+import { orderedSelectionVertices } from "./selectionGroups.ts";
 import { facesFromSelection, selectFacesBySides, triangulateFaces } from "./quadOps.ts";
 import { loopCutEdges } from "./loopCut.ts";
 import { mutateModel3D } from "./model3dActions.ts";
 import {
-  collectAffectedVertexIndices,
-  computeVerticesCentroid,
   convertNodeCuboidToMesh,
   deleteSelectedElements,
   fillOrBridgeSelection,
+  flipFaceNormals,
   joinMeshNodes,
-  mergeVertices,
+  recalculateOutwardNormals,
   separateSelectedFaces,
   subdivideFacesOrLoopCut,
 } from "./meshOps.ts";
@@ -313,45 +323,236 @@ export function deleteSelectedMeshElements(): boolean {
   return true;
 }
 
-/** M: merge the selected elements' vertices at their center. */
-export function mergeSelectedAtCenter(): void {
+/** True when the active mesh has any element selected at the current granularity. */
+export function hasEditSelection(): boolean {
   const eng = pixelEngine.model3d;
-  const node = requireEditableMesh();
-  if (!node) return;
-  const verts = collectAffectedVertexIndices(
-    node.mesh,
-    eng.selectionGranularity,
-    eng.selectedVertices[node.id] ?? [],
-    eng.selectedEdges[node.id] ?? [],
-    eng.selectedFaces[node.id] ?? []
-  );
-  if (verts.length < 2) {
-    say("Select at least two vertices to merge");
-    return;
+  const gran = eng.selectionGranularity;
+  const id = eng.activeNodeId;
+  if (gran === "object" || !id) return false;
+  if (gran === "vertex") return (eng.selectedVertices[id]?.length ?? 0) > 0;
+  if (gran === "edge") return (eng.selectedEdges[id]?.length ?? 0) > 0;
+  return (eng.selectedFaces[id]?.length ?? 0) > 0;
+}
+
+/** X (Edit Mode): the delete menu's Vertices / Edges / Faces / Only Faces. Returns false when nothing is selected. */
+export function deleteMeshElementsAs(kind: DeleteKind): boolean {
+  const gran = editGranularityOrNull();
+  const node = activeNode();
+  if (!gran || !node || node.locked || node.kind !== "mesh" || !node.mesh || !hasEditSelection()) {
+    say("Nothing selected to delete");
+    return false;
   }
-  const center = computeVerticesCentroid(node.mesh.vertices, verts);
-  mutateModel3D("Merge at Center", (m) => {
+  const sel = currentSelection(node.id);
+  let deleted = 0;
+  mutateModel3D(`Delete ${DELETE_KIND_LABELS[kind]}`, (m) => {
     const n = m.getNode(node.id);
     if (!n || n.kind !== "mesh" || !n.mesh) return;
-    const merged = mergeVertices(n.mesh, verts, "center");
-    m.updateNode(node.id, { mesh: merged });
-    m.selectedEdges[node.id] = [];
-    m.selectedFaces[node.id] = [];
-    m.selectedVertices[node.id] = [];
-    if (center) {
-      const idx = merged.vertices.findIndex(
-        (v) =>
-          Math.abs(v[0] - center[0]) < 1e-3 &&
-          Math.abs(v[1] - center[1]) < 1e-3 &&
-          Math.abs(v[2] - center[2]) < 1e-3
-      );
-      if (idx >= 0) {
-        m.setSelectionGranularity("vertex");
-        m.selectedVertices[node.id] = [idx];
-      }
-    }
+    const res = deleteByKind(n.mesh, kind, gran, sel);
+    deleted = res.deletedFaceCount;
+    m.updateNode(node.id, { mesh: res.mesh });
+    writeSelection(node.id, { vertices: [], edges: [], faces: [] });
   });
-  say(`Merged ${verts.length} vertices at center`);
+  say(deleted > 0 ? `Deleted ${DELETE_KIND_LABELS[kind].toLowerCase()} (${deleted} face(s) removed)` : `Deleted ${DELETE_KIND_LABELS[kind].toLowerCase()}`);
+  return true;
+}
+
+export type DissolveKind = "vertices" | "edges" | "faces";
+
+const DISSOLVE_LABELS: Record<DissolveKind, string> = {
+  vertices: "Dissolve Vertices",
+  edges: "Dissolve Edges",
+  faces: "Dissolve Faces",
+};
+
+/** Ctrl+X: dissolves according to the select mode (or the explicit kind from the X menu). */
+export function dissolveSelectedElements(kindIn?: DissolveKind): boolean {
+  const gran = editGranularityOrNull();
+  const node = requireEditableMesh();
+  if (!gran || !node) return false;
+  const kind: DissolveKind = kindIn ?? (gran === "vertex" ? "vertices" : gran === "edge" ? "edges" : "faces");
+  const sel = currentSelection(node.id);
+  if (!hasEditSelection()) {
+    say("Nothing selected to dissolve");
+    return false;
+  }
+  let result: DissolveResult | null = null;
+  mutateModel3D(DISSOLVE_LABELS[kind], (m) => {
+    const n = m.getNode(node.id);
+    if (!n || n.kind !== "mesh" || !n.mesh) return;
+    let res: DissolveResult;
+    if (kind === "vertices") {
+      res = dissolveVertices(n.mesh, orderedSelectionVertices(n.mesh, gran, sel));
+    } else if (kind === "edges") {
+      const edges: Array<[number, number]> = [];
+      if (gran === "edge") edges.push(...sel.edges);
+      else if (gran === "face") {
+        const picked = new Set(sel.faces);
+        for (const f of n.mesh.faces) {
+          if (!picked.has(f.id)) continue;
+          for (let i = 0; i < f.verts.length; i++) edges.push([f.verts[i], f.verts[(i + 1) % f.verts.length]]);
+        }
+      } else {
+        const picked = new Set(sel.vertices);
+        for (const e of collectUniqueEdges(n.mesh)) if (picked.has(e[0]) && picked.has(e[1])) edges.push(e);
+      }
+      res = dissolveEdges(n.mesh, edges);
+    } else {
+      const ids = facesFromSelection(n.mesh, gran, sel) ?? [];
+      res = dissolveFaces(n.mesh, ids);
+    }
+    if (res.dissolvedCount === 0 && kind !== "vertices") return;
+    result = res;
+    m.updateNode(node.id, { mesh: res.mesh });
+    const keep = gran === "face" ? res.faceIds : [];
+    writeSelection(node.id, { vertices: [], edges: [], faces: keep });
+    if (gran !== "face") m.setSelectionGranularity(gran);
+  });
+  if (!result) {
+    say(
+      kind === "faces"
+        ? "Select two or more connected faces to dissolve"
+        : "Nothing to dissolve — edges on the border of the mesh cannot be merged"
+    );
+    return false;
+  }
+  const r: DissolveResult = result;
+  say(`${DISSOLVE_LABELS[kind]}: ${r.faceIds.length} merged face(s)`);
+  return true;
+}
+
+/** M menu: merge the selection At Center, At First, At Last or Collapse (each island to its center). */
+export function mergeSelected(kind: MergeKind): void {
+  const gran = editGranularityOrNull();
+  const node = requireEditableMesh();
+  if (!gran || !node) return;
+  const sel = currentSelection(node.id);
+  const label = `Merge ${MERGE_KIND_LABELS[kind]}`;
+  let mergedCount = 0;
+  mutateModel3D(label, (m) => {
+    const n = m.getNode(node.id);
+    if (!n || n.kind !== "mesh" || !n.mesh) return;
+    const res = mergeSelection(n.mesh, kind, gran, sel);
+    if (!res) return;
+    mergedCount = res.mergedCount;
+    m.updateNode(node.id, { mesh: res.mesh });
+    m.setSelectionGranularity("vertex");
+    writeSelection(node.id, { vertices: res.merged.filter((v) => v >= 0), edges: [], faces: [] });
+  });
+  if (mergedCount === 0) {
+    say(kind === "collapse" ? "Select connected elements to collapse" : "Select at least two vertices to merge");
+    return;
+  }
+  say(`Merged ${mergedCount + (kind === "collapse" ? 0 : 1)} vertices — ${MERGE_KIND_LABELS[kind].toLowerCase()}`);
+}
+
+/** M > At Center (kept as the plain "merge" action used by older callers). */
+export function mergeSelectedAtCenter(): void {
+  mergeSelected("center");
+}
+
+/** M > By Distance: welds doubles in the selection (the whole mesh when nothing is selected); distance editable in Last Operation. */
+export function mergeSelectedByDistance(): void {
+  const gran = editGranularityOrNull();
+  const node = requireEditableMesh();
+  if (!gran || !node) return;
+  const sel = currentSelection(node.id);
+  const params = { distance: MERGE_BY_DISTANCE_DEFAULT };
+  let welded = 0;
+  mutateModel3D("Merge by Distance", (m) => {
+    const n = m.getNode(node.id);
+    if (!n || n.kind !== "mesh" || !n.mesh) return;
+    const res = applyLastOperation("mergeByDistance", n.mesh, gran, sel, params);
+    if (!res) return;
+    welded = n.mesh.vertices.length - res.mesh.vertices.length;
+    m.updateNode(node.id, { mesh: res.mesh });
+    m.setSelectionGranularity(res.granularity);
+    writeSelection(node.id, res.selection);
+  });
+  // Recorded even when nothing merged yet, so a larger distance can be dialled in.
+  if (welded === 0) {
+    say("No vertices closer than the merge distance — raise it in Last Operation");
+    return;
+  }
+  recordLastOperation({ kind: "mergeByDistance", nodeId: node.id, params, label: "Merge by Distance", granularity: gran, selection: sel });
+  say(`Merged ${welded} vertices by distance — adjust the distance in Last Operation`);
+}
+
+/** Shift+N: flips selected faces (all when none) so they face away from the mesh center. */
+export function recalculateNormalsSelected(): void {
+  const gran = editGranularityOrNull();
+  const node = requireEditableMesh();
+  if (!gran || !node) return;
+  const sel = currentSelection(node.id);
+  let flipped = 0;
+  mutateModel3D("Recalculate Normals Outside", (m) => {
+    const n = m.getNode(node.id);
+    if (!n || n.kind !== "mesh" || !n.mesh) return;
+    const ids = facesFromSelection(n.mesh, gran, sel);
+    const res = recalculateOutwardNormals(n.mesh, ids ?? undefined);
+    flipped = res.faces.filter((f, i) => f.verts.some((v, k) => v !== n.mesh!.faces[i].verts[k])).length;
+    if (flipped === 0) return;
+    m.updateNode(node.id, { mesh: res });
+  });
+  say(flipped > 0 ? `Recalculated normals: flipped ${flipped} face(s)` : "Normals already face outward");
+}
+
+/** Flip Normals: reverses the selected faces (all when none are selected). */
+export function flipNormalsSelected(): void {
+  const gran = editGranularityOrNull();
+  const node = requireEditableMesh();
+  if (!gran || !node) return;
+  const sel = currentSelection(node.id);
+  let count = 0;
+  mutateModel3D("Flip Normals", (m) => {
+    const n = m.getNode(node.id);
+    if (!n || n.kind !== "mesh" || !n.mesh) return;
+    const ids = facesFromSelection(n.mesh, gran, sel);
+    count = ids ? ids.length : n.mesh.faces.length;
+    m.updateNode(node.id, { mesh: flipFaceNormals(n.mesh, ids ?? undefined) });
+  });
+  say(`Flipped ${count} face(s)`);
+}
+
+/**
+ * Shade Smooth / Shade Flat. Edit Mode: the selected faces (all when none); Object Mode: every
+ * face of the selected mesh objects (cuboids have no per-face shading flag and are skipped).
+ */
+export function shadeSelected(smooth: boolean): void {
+  const eng = pixelEngine.model3d;
+  const label = smooth ? "Shade Smooth" : "Shade Flat";
+  let touched = 0;
+  if (eng.selectionGranularity === "object") {
+    const ids = eng.selectedNodeIds.filter((id) => {
+      const n = eng.getNode(id);
+      return n && !n.locked && n.kind === "mesh" && n.mesh;
+    });
+    if (ids.length === 0) {
+      say("Select a mesh object to change its shading");
+      return;
+    }
+    mutateModel3D(label, (m) => {
+      for (const id of ids) {
+        const n = m.getNode(id);
+        if (!n || !n.mesh) continue;
+        m.updateNode(id, { mesh: setFacesSmooth(n.mesh, null, smooth) });
+        touched += n.mesh.faces.length;
+      }
+    });
+    say(`${label}: ${touched} face(s) on ${ids.length} object(s)`);
+    return;
+  }
+  const gran = editGranularityOrNull();
+  const node = requireEditableMesh();
+  if (!gran || !node) return;
+  const sel = currentSelection(node.id);
+  mutateModel3D(label, (m) => {
+    const n = m.getNode(node.id);
+    if (!n || n.kind !== "mesh" || !n.mesh) return;
+    const ids = facesFromSelection(n.mesh, gran, sel);
+    touched = ids ? ids.length : n.mesh.faces.length;
+    m.updateNode(node.id, { mesh: setFacesSmooth(n.mesh, ids, smooth) });
+  });
+  say(`${label}: ${touched} face(s)`);
 }
 
 /**

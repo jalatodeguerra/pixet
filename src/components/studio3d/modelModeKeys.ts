@@ -7,14 +7,14 @@ import {
   invertElementSelection,
   isEditMode,
   joinSelectedObjects,
-  mergeSelectedAtCenter,
+  recalculateNormalsSelected,
   revealHiddenElements,
   selectAllElements,
   selectLinkedFromSelection,
   separateSelectedElements,
   setEditGranularity,
   toggleEditMode,
-  deleteSelectedMeshElements,
+  dissolveSelectedElements,
   type EditGranularity,
 } from "../../engine/model3d/editMode";
 import { useEditorStore } from "../../store/editorStore";
@@ -23,6 +23,9 @@ import {
   deleteSelectedObjects,
   duplicateAndGrab,
   openAddMenu,
+  openDeleteMenu,
+  openExtrudeMenu,
+  openMergeMenu,
   openOperatorSearch,
   openShadingMenu,
   startLinkedAtCursor,
@@ -53,13 +56,23 @@ function start(kind: ModalRequestKind): void {
  *
  *   Tab           Object <-> Edit Mode          1 / 2 / 3   vertex / edge / face (enters Edit Mode)
  *   G / R / S     modal grab / rotate / scale   B           box select
+ *                 inside a modal: X / Y / Z axis, Shift+X/Y/Z plane lock (G, S), press an axis again =
+ *                 Local (Edit Mode: Normal), a third time clears; hold Shift = 0.1x precision;
+ *                 header: Transform Orientation, Pivot Point (incl. Individual Origins)
  *   E / I         extrude verts, edges or faces / inset faces   Ctrl+B   bevel
+ *                 (bevel: wheel / PageUp / PageDown = segments 1..6)
  *   Ctrl+Right-click  extrude to cursor (vertex / edge select)
- *   Ctrl+R        interactive loop cut          M           merge at center
+ *   Ctrl+R        interactive loop cut          M           Merge menu: At Center / First / Last,
  *                 (hover an edge, wheel / PageUp/PageDown / digits = cuts, click, slide, click)
+ *                                                Collapse, By Distance (threshold in Last Operation)
  *   G G           edge slide (G again inside a grab)   Shift+V   vertex slide
  *   A / Alt+A     select all / none             Ctrl+I      invert selection
- *   X             delete elements (Object Mode: delete objects)   F   fill / bridge
+ *   X             Edit Mode: Delete menu (Vertices, Edges, Faces, Only Faces, Dissolve Vertices /
+ *                 Edges / Faces); Object Mode: delete objects          F   fill / bridge
+ *   Ctrl+X        dissolve the selection (by select mode; keeps faces tris / quads)
+ *   Alt+S         Shrink / Fatten (move along vertex normals; mouse or typed value)
+ *   Alt+E         Extrude menu: Extrude Faces Along Normals, Extrude Individual Faces
+ *   Shift+N       recalculate normals outside   (Flip Normals, Shade Smooth / Flat, Face Orientation: F3 / menus)
  *   Shift+A       Add menu at the mouse         Z           shading menu at the mouse
  *   Right-click   mode-aware context menu (a right-drag still pans)
  *   P             separate selection            Ctrl+J      join objects (Object Mode)
@@ -126,6 +139,18 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
     return true;
   }
 
+  // Alt+S (Shrink / Fatten) and Alt+E (Extrude menu) use e.code for the same reason.
+  if (e.altKey && !ctrl && !e.shiftKey && e.code === "KeyS" && edit) {
+    e.preventDefault();
+    if (!e.repeat) start("shrinkfatten");
+    return true;
+  }
+  if (e.altKey && !ctrl && !e.shiftKey && e.code === "KeyE" && edit) {
+    e.preventDefault();
+    if (!e.repeat) openExtrudeMenu();
+    return true;
+  }
+
   if (e.altKey && !ctrl && !e.shiftKey && e.code === "KeyH" && edit) {
     e.preventDefault();
     if (!e.repeat) revealHiddenElements();
@@ -152,6 +177,11 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
     if (k === "h" && edit) {
       e.preventDefault();
       if (!e.repeat) hideSelectedElements(true);
+      return true;
+    }
+    if (k === "n" && edit) {
+      e.preventDefault();
+      if (!e.repeat) recalculateNormalsSelected();
       return true;
     }
     return false;
@@ -204,6 +234,11 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
     if (key === "l") {
       e.preventDefault();
       if (!e.repeat) selectLinkedFromSelection();
+      return true;
+    }
+    if (key === "x") {
+      e.preventDefault();
+      if (!e.repeat) dissolveSelectedElements();
       return true;
     }
     return false;
@@ -285,11 +320,11 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
       return true;
     case "m":
       e.preventDefault();
-      if (!e.repeat) mergeSelectedAtCenter();
+      if (!e.repeat) openMergeMenu();
       return true;
     case "x":
       e.preventDefault();
-      if (!e.repeat && !deleteSelectedMeshElements()) say("Nothing selected to delete");
+      if (!e.repeat) openDeleteMenu();
       return true;
     case "f":
       e.preventDefault();
