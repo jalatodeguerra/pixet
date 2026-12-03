@@ -571,3 +571,84 @@ export function duplicateSelectedGeometry(
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Select Boundary Loop / Select Non-Manifold
+// ---------------------------------------------------------------------------
+
+/** Faces using each (canonical) edge, keyed by `edgeKey`. */
+function edgeFaceCounts(faces: ReadonlyArray<{ verts: readonly number[] }>): Map<string, { edge: Edge; count: number }> {
+  const counts = new Map<string, { edge: Edge; count: number }>();
+  for (const f of faces) {
+    const n = f.verts.length;
+    for (let i = 0; i < n; i++) {
+      const a = f.verts[i];
+      const b = f.verts[(i + 1) % n];
+      if (a === b) continue;
+      const k = edgeKey(a, b);
+      const cur = counts.get(k);
+      if (cur) cur.count += 1;
+      else counts.set(k, { edge: canon(a, b), count: 1 });
+    }
+  }
+  return counts;
+}
+
+/**
+ * Select Boundary Loop: the outer boundary of a face region. An edge is on the boundary when
+ * exactly one of the region's faces uses it (its other side is an unselected face or open space).
+ * With no faces given the region is the whole mesh, which finds the open holes of a mesh.
+ */
+export function boundaryLoopEdges(
+  mesh: PolyMeshData,
+  faceIds: ReadonlyArray<string> = []
+): Edge[] {
+  const ids = new Set(faceIds);
+  const region = ids.size > 0 ? mesh.faces.filter((f) => ids.has(f.id)) : mesh.faces;
+  const out: Edge[] = [];
+  for (const { edge, count } of edgeFaceCounts(region).values()) {
+    if (count === 1) out.push(edge);
+  }
+  return out;
+}
+
+export interface NonManifoldSelection {
+  /** Edges used by one face (boundary), three or more faces, or by no face (loose wire edges). */
+  edges: Edge[];
+  /** Endpoints of those edges plus vertices no face or edge uses. */
+  vertices: number[];
+}
+
+/**
+ * Select Non-Manifold: edges whose face count is not exactly two (open boundaries, T-junctions,
+ * internal faces) plus loose wire edges, and isolated vertices for vertex mode.
+ */
+export function nonManifoldElements(mesh: PolyMeshData): NonManifoldSelection {
+  const counts = edgeFaceCounts(mesh.faces);
+  const edges: Edge[] = [];
+  const verts = new Set<number>();
+  for (const { edge, count } of counts.values()) {
+    if (count !== 2) {
+      edges.push(edge);
+      verts.add(edge[0]);
+      verts.add(edge[1]);
+    }
+  }
+  for (const [a, b] of mesh.edges ?? []) {
+    if (a === b || counts.has(edgeKey(a, b))) continue; // face edges were judged by their face count
+    edges.push(canon(a, b));
+    verts.add(a);
+    verts.add(b);
+  }
+  const used = usedVertexSet(mesh);
+  for (let i = 0; i < mesh.vertices.length; i++) if (!used.has(i)) verts.add(i);
+  // Wire edges can repeat (a loose edge listed twice); keep one of each.
+  const seen = new Set<string>();
+  const unique = edges.filter((e) => {
+    const k = edgeKey(e[0], e[1]);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  return { edges: unique, vertices: [...verts].sort((a, b) => a - b) };
+}

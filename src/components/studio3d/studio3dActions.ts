@@ -551,6 +551,7 @@ export function applyStudio3DCameraPreset(preset: Rotate3DCameraPreset): void {
   const st = useEditorStore.getState();
   const patch: Partial<Studio3DState> = {
     autoSpin: false,
+    cameraPresetSerial: st.studio3d.cameraPresetSerial + 1,
     yawDeg: preset.yawDeg,
     rollDeg: preset.rollDeg,
   };
