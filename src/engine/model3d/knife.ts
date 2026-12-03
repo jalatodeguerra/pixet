@@ -16,8 +16,8 @@ import type { PolyFace, PolyMeshData, Vec2, Vec3 } from "./types.ts";
  * eye (for an orthographic camera: a plane containing the view direction) bounded by the segment's
  * screen extent. A face is split where that plane crosses it; the new vertices land on the crossed
  * edges and are shared by every face using the edge, so the mesh stays watertight. Path points that
- * fall inside a face become vertices of the cut (bends), a path that stops inside a face leaves
- * that face unsplit (like Blender, no loose edges are created).
+ * fall inside a face become vertices of the cut (bends), a path that stops inside a face is extended
+ * straight on to the face boundary (like Blender), so the face is still split; the end point stays a vertex.
  *
  * Pure geometry: the caller (modal controller) supplies the cut planes and the segment parametrisation.
  */
@@ -222,7 +222,67 @@ export function knifeCut(
     l.push(c);
     byFace.set(c.face, l);
   }
+  const nodePos = (nd: Node): Vec3 =>
+    nd.kind === "vert" ? mesh.vertices[nd.v] : lerp3(mesh.vertices[nd.a], mesh.vertices[nd.b], nd.t);
+  const lastPathPoint = segments.length;
+  /**
+   * Extends a path that stops inside `face` straight on (from `from` along `from - prev`) until it
+   * meets the face boundary. Returns the boundary node, or null when the ray never leaves the face.
+   */
+  const extendToBoundary = (face: PolyFace, prev: Vec3, from: Vec3): Node | null => {
+    const d = sub(from, prev);
+    const dl = Math.hypot(d[0], d[1], d[2]);
+    if (dl < 1e-12) return null;
+    const n = face.verts.length;
+    const pts = face.verts.map((vi) => mesh.vertices[vi]);
+    // Newell normal (only its direction matters).
+    const N: Vec3 = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      const c = pts[i];
+      const nx = pts[(i + 1) % n];
+      N[0] += (c[1] - nx[1]) * (c[2] + nx[2]);
+      N[1] += (c[2] - nx[2]) * (c[0] + nx[0]);
+      N[2] += (c[0] - nx[0]) * (c[1] + nx[1]);
+    }
+    const cross = (u: Vec3, w: Vec3): Vec3 => [
+      u[1] * w[2] - u[2] * w[1],
+      u[2] * w[0] - u[0] * w[2],
+      u[0] * w[1] - u[1] * w[0],
+    ];
+    // The path point must lie on this face (on its plane and inside its outline).
+    const nl = Math.hypot(N[0], N[1], N[2]);
+    if (nl < 1e-12) return null;
+    if (Math.abs(dot(sub(from, pts[0]), N)) / nl > tol * 100) return null;
+    for (let i = 0; i < n; i++) {
+      const e = sub(pts[(i + 1) % n], pts[i]);
+      if (dot(cross(e, sub(from, pts[i])), N) < -1e-9 * nl) {
+        return null;
+      }
+    }
+    let best: { t: number; i: number; s: number } | null = null;
+    for (let i = 0; i < n; i++) {
+      const A = pts[i];
+      const e = sub(pts[(i + 1) % n], A);
+      const den = dot(cross(d, e), N);
+      if (Math.abs(den) < 1e-12 * dl * Math.hypot(e[0], e[1], e[2]) * Math.hypot(N[0], N[1], N[2])) continue;
+      const ap = sub(A, from);
+      const t = dot(cross(ap, e), N) / den;
+      const sp = dot(cross(ap, d), N) / den;
+      if (t * dl <= tol * 4 || sp < -1e-6 || sp > 1 + 1e-6) continue;
+      if (!best || t < best.t) best = { t, i, s: Math.max(0, Math.min(1, sp)) };
+    }
+    if (!best) return null;
+    const a = face.verts[best.i];
+    const b = face.verts[(best.i + 1) % n];
+    const e = sub(pts[(best.i + 1) % n], pts[best.i]);
+    const edgeLen = Math.hypot(e[0], e[1], e[2]);
+    if (best.s * edgeLen <= tol * 4) return { kind: "vert", v: a };
+    if ((1 - best.s) * edgeLen <= tol * 4) return { kind: "vert", v: b };
+    return { kind: "edge", a: Math.min(a, b), b: Math.max(a, b), t: a < b ? best.s : 1 - best.s };
+  };
+
   for (const [fi, list] of byFace) {
+    const face = mesh.faces[fi];
     const used = new Set<Chord>();
     const orient = (c: Chord, startAtPt?: number): ChordEnd[] => {
       // Returns [startEnd, endEnd] with the start at path point `startAtPt` when given.
@@ -231,6 +291,13 @@ export function knifeCut(
       }
       return [c.ends[0], c.ends[1]];
     };
+    const findNext = (ptId: number): Chord | undefined =>
+      list.find(
+        (c) =>
+          !used.has(c) &&
+          ((c.ends[0].type === "pt" && c.ends[0].id === ptId) ||
+            (c.ends[1].type === "pt" && c.ends[1].id === ptId))
+      );
     for (const first of list) {
       if (used.has(first)) continue;
       // A polyline begins at a chord end on the boundary.
@@ -247,27 +314,65 @@ export function knifeCut(
       let end: ChordEnd = flip ? first.ends[0] : first.ends[1];
       used.add(first);
       let ok = true;
+      let prevPos: Vec3 = nodePos(startEnd.node);
       while (end.type === "pt") {
         interior.push({ id: end.id, pos: end.pos });
         const ptId = end.id;
-        const next = list.find(
-          (c) =>
-            !used.has(c) &&
-            ((c.ends[0].type === "pt" && c.ends[0].id === ptId) ||
-              (c.ends[1].type === "pt" && c.ends[1].id === ptId))
-        );
+        const next = findNext(ptId);
         if (!next) {
-          ok = false;
+          // The path stops inside the face: continue it straight to the boundary (path ends only).
+          const ext =
+            ptId === 0 || ptId === lastPathPoint ? extendToBoundary(face, prevPos, end.pos) : null;
+          if (!ext) {
+            ok = false;
+            break;
+          }
+          end = { type: "node", node: ext };
           break;
         }
         used.add(next);
         chord = next;
+        prevPos = end.pos;
         end = orient(chord, ptId)[1];
       }
       if (!ok || end.type !== "node") continue;
       polylines.push({
         face: fi,
         ends: [resolveNode(startEnd.node), resolveNode(end.node)],
+        interior,
+      });
+    }
+    // Paths lying entirely inside the face: extend both ends to the boundary.
+    for (const first of list) {
+      if (used.has(first) || first.ends[0].type !== "pt" || first.ends[1].type !== "pt") continue;
+      if (first.ends[0].id !== 0) continue; // chains start at the path's first point
+      const interior: Array<{ id: number; pos: Vec3 }> = [];
+      let cur: Chord = first;
+      used.add(cur);
+      interior.push({ id: first.ends[0].id, pos: first.ends[0].pos });
+      let tail: ChordEnd = first.ends[1];
+      let complete = true;
+      for (;;) {
+        if (tail.type !== "pt") {
+          complete = false;
+          break;
+        }
+        interior.push({ id: tail.id, pos: tail.pos });
+        const next = findNext(tail.id);
+        if (!next) break;
+        used.add(next);
+        cur = next;
+        tail = orient(cur, tail.id)[1];
+      }
+      if (!complete || interior.length < 2) continue;
+      const lastPt = interior[interior.length - 1];
+      if (lastPt.id !== lastPathPoint) continue;
+      const nA = extendToBoundary(face, interior[1].pos, interior[0].pos);
+      const nB = extendToBoundary(face, interior[interior.length - 2].pos, lastPt.pos);
+      if (!nA || !nB) continue;
+      polylines.push({
+        face: fi,
+        ends: [resolveNode(nA), resolveNode(nB)],
         interior,
       });
     }
