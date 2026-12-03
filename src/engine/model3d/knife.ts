@@ -431,7 +431,26 @@ export function knifeCut(
       const piece = pieces[pi];
       const i = piece.findIndex((c) => c.v === va);
       const j = piece.findIndex((c) => c.v === vb);
-      const mids: PolyCorner[] = pl.interior.map((pt) => {
+      // Interior path points that sit on a straight run of the cut add no shape, only a collinear
+      // corner that would force a triangle; drop them so a straight cut keeps clean quads.
+      const chainPos: Vec3[] = [mesh.vertices[va], ...pl.interior.map((pt) => pt.pos), mesh.vertices[vb]];
+      const keep = pl.interior.filter((_, k) => {
+        const a = chainPos[k];
+        const b = chainPos[k + 1];
+        const c = chainPos[k + 2];
+        const ab = sub(b, a);
+        const bc = sub(c, b);
+        const cr: Vec3 = [
+          ab[1] * bc[2] - ab[2] * bc[1],
+          ab[2] * bc[0] - ab[0] * bc[2],
+          ab[0] * bc[1] - ab[1] * bc[0],
+        ];
+        const lab = Math.hypot(ab[0], ab[1], ab[2]);
+        const lbc = Math.hypot(bc[0], bc[1], bc[2]);
+        if (lab <= tol || lbc <= tol) return false;
+        return Math.hypot(cr[0], cr[1], cr[2]) > 1e-3 * lab * lbc || dot(ab, bc) < 0;
+      });
+      const mids: PolyCorner[] = keep.map((pt) => {
         let idx = ptVertex.get(pt.id);
         if (idx === undefined) {
           idx = mesh.vertices.length;

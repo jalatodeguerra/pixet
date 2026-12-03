@@ -152,10 +152,11 @@ test("knife path that enters a quad and stops in the middle still splits it", ()
   const m = cube();
   const res = knifeCut(m, [orthoSegment([-1, 0, 1], [0.3, 0, 1])], { allowedFaces: new Set(["top"]) });
   assert.equal(res.cutFaceCount, 1);
-  assert.ok(topPieces(res.mesh).length >= 2); // pentagon/hexagon halves are re-triangulated into tris+quads
-  // Entry edge vertex + extension vertex on the far edge + the interior end point.
-  assert.equal(res.newVertexCount, 3);
-  assert.ok(res.mesh.vertices.slice(8).some((v) => Math.abs(v[0] - 0.3) < 1e-9 && Math.abs(v[1]) < 1e-9 && v[2] === 1));
+  // Straight cut: the collinear interior end point is dropped, so the quad splits into two quads.
+  assert.equal(topPieces(res.mesh).length, 2);
+  assert.ok(topPieces(res.mesh).every((f) => f.verts.length === 4));
+  // Entry edge vertex + extension vertex on the far edge.
+  assert.equal(res.newVertexCount, 2);
   assert.ok(res.mesh.vertices.slice(8).some((v) => Math.abs(v[0] - 1) < 1e-9 && Math.abs(v[1]) < 1e-9 && v[2] === 1));
   assertWatertight(res.mesh);
   assert.ok(Math.abs(totalArea(res.mesh) - 24) < 1e-6);
@@ -168,10 +169,11 @@ test("knife path that starts inside a quad and exits through an edge splits it",
   const m = cube();
   const res = knifeCut(m, [orthoSegment([-0.2, 0.1, 1], [1, 0.1, 1])], { allowedFaces: new Set(["top"]) });
   assert.equal(res.cutFaceCount, 1);
-  assert.ok(topPieces(res.mesh).length >= 2); // pentagon/hexagon halves are re-triangulated into tris+quads
-  assert.equal(res.newVertexCount, 3);
+  // Straight cut: the collinear interior end point is dropped, so the quad splits into two quads.
+  assert.equal(topPieces(res.mesh).length, 2);
+  assert.ok(topPieces(res.mesh).every((f) => f.verts.length === 4));
+  assert.equal(res.newVertexCount, 2);
   assert.ok(res.mesh.vertices.slice(8).some((v) => Math.abs(v[0] + 1) < 1e-9 && Math.abs(v[1] - 0.1) < 1e-9));
-  assert.ok(res.mesh.vertices.slice(8).some((v) => Math.abs(v[0] + 0.2) < 1e-9));
   assertWatertight(res.mesh);
   assert.ok(Math.abs(totalArea(res.mesh) - 24) < 1e-6);
 });
@@ -180,8 +182,10 @@ test("knife path fully inside a quad is extended both ways and splits it", () =>
   const m = cube();
   const res = knifeCut(m, [orthoSegment([-0.3, 0.2, 1], [0.4, 0.2, 1])], { allowedFaces: new Set(["top"]) });
   assert.equal(res.cutFaceCount, 1);
-  assert.ok(topPieces(res.mesh).length >= 2); // pentagon/hexagon halves are re-triangulated into tris+quads
-  assert.equal(res.newVertexCount, 4); // two interior ends + two boundary extensions
+  // Straight cut: the collinear interior end point is dropped, so the quad splits into two quads.
+  assert.equal(topPieces(res.mesh).length, 2);
+  assert.ok(topPieces(res.mesh).every((f) => f.verts.length === 4));
+  assert.equal(res.newVertexCount, 2); // two boundary extensions (straight interior ends are dropped)
   assertWatertight(res.mesh);
   assert.ok(Math.abs(totalArea(res.mesh) - 24) < 1e-6);
   assert.equal(eulerCharacteristic(res.mesh), 2);
