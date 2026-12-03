@@ -1159,3 +1159,32 @@
   gap: 6px;
   color: var(--text-secondary);
 }
+
+/* Quick menus over the 3D viewport: right-click context menu, Shift+A Add, Z Shading. */
+.m3d-quick-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 180px;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+  padding: 2px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+}
+
+.m3d-quick-menu .m3d-vh-item:focus {
+  outline: none;
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.m3d-qm-header {
+  height: 20px;
+  padding: 0 6px;
+  line-height: 20px;
+  color: var(--text-muted, var(--text-secondary));
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

@@ -4,6 +4,8 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { ViewportHeader } from "../ViewportHeader";
 import { LastOperationPanel } from "../LastOperationPanel";
+import { ViewportPopupMenu } from "../ViewportPopupMenu";
+import { trackViewportPointer, useViewportPopup } from "../viewportPopups";
 import { collectUniqueEdges, edgeKey, type ScreenRect } from "../../../engine/model3d/boxSelect";
 import {
   EDGE_PICK_RADIUS_PX,
@@ -83,6 +85,8 @@ import {
 import { threeStudioRuntime } from "./ThreeStudioRuntime";
 
 const DEG_TO_RAD = Math.PI / 180;
+/** A right-click that moves less than this (px) opens the context menu; more is a pan. */
+const CONTEXT_MENU_DRAG_PX = 4;
 const RAD_TO_DEG = 180 / Math.PI;
 
 function buildPixelFloorGrid(ppu: number): THREE.Group {
@@ -692,6 +696,8 @@ export function ThreeViewport() {
   const [boxRect, setBoxRect] = useState<ScreenRect | null>(null);
   const modalControllerRef = useRef<ModalOperatorController | null>(null);
   const lastPointerRef = useRef<[number, number] | null>(null);
+  /** Where a plain right-click went down in the Model sub-mode (context menu on release). */
+  const rmbDownRef = useRef<[number, number] | null>(null);
   const selectLinkedRef = useRef<() => string | null>(() => null);
 
   // Three.js scene objects owned by this component
@@ -1966,6 +1972,19 @@ export function ThreeViewport() {
       return;
     }
 
+    // Plain right-click in the Model sub-mode: arm the context menu. It opens on
+    // release if the mouse barely moved (a right-drag still pans the view).
+    if (
+      e.button === 2 &&
+      studio3d.subMode === "model" &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !modalControllerRef.current?.isActive()
+    ) {
+      rmbDownRef.current = [e.clientX, e.clientY];
+      return;
+    }
+
     if (e.button !== 0) return;
 
     const host = stageRef.current;
@@ -2045,6 +2064,7 @@ export function ThreeViewport() {
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     modalControllerRef.current?.trackPointer(e.clientX, e.clientY);
     lastPointerRef.current = [e.clientX, e.clientY];
+    trackViewportPointer(e.clientX, e.clientY, stageRef.current);
     const host = stageRef.current;
     const cam = activeCameraRef.current;
     if (!host || !cam) return;
@@ -2358,6 +2378,19 @@ export function ThreeViewport() {
   selectLinkedRef.current = selectLinkedUnderCursor;
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button === 2) {
+      const down = rmbDownRef.current;
+      rmbDownRef.current = null;
+      if (
+        down &&
+        Math.hypot(e.clientX - down[0], e.clientY - down[1]) <= CONTEXT_MENU_DRAG_PX &&
+        studio3d.subMode === "model" &&
+        !modalControllerRef.current?.isActive()
+      ) {
+        useViewportPopup.getState().open("context", e.clientX, e.clientY);
+      }
+      return;
+    }
     const orbit = orbitRef.current;
     if (
       orbit &&
@@ -2576,7 +2609,8 @@ export function ThreeViewport() {
         className="m3d-three-stage"
         onPointerDown={handlePointerDown}
         onContextMenu={(e) => {
-          if ((e.ctrlKey || e.metaKey) && pixelEngine.model3d.selectionGranularity !== "object") e.preventDefault();
+          // The Model sub-mode draws its own right-click menu (opened on release in handlePointerUp).
+          if (studio3d.subMode === "model") e.preventDefault();
         }}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -2598,6 +2632,7 @@ export function ThreeViewport() {
       />
 
       {studio3d.subMode === "model" && <LastOperationPanel />}
+      {studio3d.subMode === "model" && <ViewportPopupMenu />}
 
       {modalHud && (
         <div className="m3d-modal-hint" role="status" data-testid="m3d-modal-hint">

@@ -23,6 +23,17 @@ import {
   setEditGranularity,
   toggleEditMode,
 } from "../../engine/model3d/editMode";
+import { pixelEngine } from "../../engine/document/PixelEngine";
+import { DEFAULT_MODEL3D_MATERIAL_ID } from "../../engine/model3d/Model3DEngine";
+import { mutateModel3D } from "../../engine/model3d/model3dActions";
+import {
+  PRIMITIVE_CATALOG,
+  STARTER_TEMPLATE_CATALOG,
+  createPrimitiveNode,
+  instantiateStarterTemplate,
+  type PrimitiveKind,
+  type StarterTemplateKind,
+} from "../../engine/model3d/primitives";
 import { falloffLabel } from "../../engine/model3d/proportional";
 import { snapTargetLabel } from "../../engine/model3d/snapTargets";
 import { useEditorStore } from "../../store/editorStore";
@@ -32,6 +43,7 @@ import {
   requestSelectLinkedAtCursor,
   type ModalRequestKind,
 } from "./three/modalBridge";
+import { openViewportPopupAtMouse } from "./viewportPopups";
 
 /**
  * The Model sub-mode's operators, in one list. The keymap (modelModeKeys.ts)
@@ -101,6 +113,66 @@ export function startBoxSelect(): void {
   if (reason) say(reason);
 }
 
+/**
+ * Adds a primitive as a new object (parented to the active group, if any) and
+ * selects it. Edit Mode is left first, so the new object is what you work on next.
+ */
+export function addPrimitiveObject(kind: PrimitiveKind): void {
+  if (isEditMode()) toggleEditMode();
+  const eng = pixelEngine.model3d;
+  const active = eng.activeNodeId ? eng.getNode(eng.activeNodeId) : undefined;
+  const label = PRIMITIVE_CATALOG.find((p) => p.kind === kind)?.label ?? kind;
+  mutateModel3D(`Add ${label}`, (m) => {
+    const node = createPrimitiveNode(kind, {
+      name: `${label} ${m.nodes.length + 1}`,
+      materialId: m.materials[0]?.id ?? DEFAULT_MODEL3D_MATERIAL_ID,
+      parentId: active?.kind === "group" ? active.id : null,
+    });
+    m.addNode(node);
+  });
+  say(`Added ${label}`);
+}
+
+export function addGroupObject(): void {
+  if (isEditMode()) toggleEditMode();
+  mutateModel3D("Add Group", (m) => {
+    m.addGroup({ name: `Group ${m.nodes.length + 1}` });
+  });
+  say("Added Group");
+}
+
+export function addStarterTemplate(kind: StarterTemplateKind): void {
+  if (isEditMode()) toggleEditMode();
+  const label = STARTER_TEMPLATE_CATALOG.find((t) => t.kind === kind)?.label ?? kind;
+  mutateModel3D(`Instantiate ${label}`, (m) => {
+    instantiateStarterTemplate(m, kind);
+  });
+  say(`Added starter template: ${label}`);
+}
+
+/** X / Delete in Object Mode: delete the selected objects. */
+export function deleteSelectedObjects(): void {
+  const ids = [...pixelEngine.model3d.selectedNodeIds];
+  if (ids.length === 0) {
+    say("Nothing selected to delete");
+    return;
+  }
+  mutateModel3D("Delete Nodes", (m) => {
+    m.deleteNodes(ids);
+  });
+  say(`Deleted ${ids.length} object(s)`);
+}
+
+/** Shift+A: the Add menu at the mouse. */
+export function openAddMenu(): void {
+  openViewportPopupAtMouse("add");
+}
+
+/** Z: the shading popover at the mouse. */
+export function openShadingMenu(): void {
+  openViewportPopupAtMouse("shading");
+}
+
 export const MODEL_OPERATORS: ModelOperator[] = [
   { id: "extrude", title: "Extrude", category: "Edit Mode", shortcut: "E", keywords: ["pull", "vertices", "edges", "faces"], run: () => startModelModal("extrude") },
   { id: "inset", title: "Inset Faces", category: "Edit Mode", shortcut: "I", run: () => startModelModal("inset") },
@@ -133,6 +205,9 @@ export const MODEL_OPERATORS: ModelOperator[] = [
   { id: "vertexMode", title: "Vertex Select Mode", category: "Edit Mode", shortcut: "1", run: () => setEditGranularity("vertex") },
   { id: "edgeMode", title: "Edge Select Mode", category: "Edit Mode", shortcut: "2", run: () => setEditGranularity("edge") },
   { id: "faceMode", title: "Face Select Mode", category: "Edit Mode", shortcut: "3", run: () => setEditGranularity("face") },
+  { id: "deleteObjects", title: "Delete Objects", category: "Object Mode", shortcut: "X", keywords: ["remove"], run: deleteSelectedObjects },
+  { id: "addMenu", title: "Add…", category: "Model", shortcut: "Shift+A", keywords: ["primitive", "mesh", "cube", "cuboid", "sphere", "cylinder", "plane", "vertex", "sprite", "group", "template"], run: openAddMenu },
+  { id: "shadingMenu", title: "Shading…", category: "Model", shortcut: "Z", keywords: ["solid", "unlit", "flat", "ps1", "pbr", "wire", "wireframe"], run: openShadingMenu },
   { id: "joinObjects", title: "Join Objects", category: "Object Mode", shortcut: "Ctrl+J", keywords: ["merge", "combine"], run: joinSelectedObjects },
   { id: "duplicateObjects", title: "Duplicate Objects", category: "Object Mode", shortcut: "Shift+D", keywords: ["copy"], run: duplicateAndGrab },
   { id: "toggleEdit", title: "Toggle Edit Mode", category: "Model", shortcut: "Tab", keywords: ["object mode"], run: toggleEditMode },
@@ -151,7 +226,7 @@ const EDIT_ONLY = new Set([
   "extrude", "inset", "bevel", "loopCut", "subdivide", "subdivideSmooth", "trisToQuads", "triangulate", "selectTriangles", "selectQuads", "knife", "spin", "edgeSlide", "vertexSlide", "merge", "delete", "fill", "separate", "hide",
   "hideUnselected", "reveal", "proportional", "proportionalConnected", "selectLinkedPick", "selectLinked", "grow", "shrink",
 ]);
-const OBJECT_ONLY = new Set(["joinObjects", "duplicateObjects"]);
+const OBJECT_ONLY = new Set(["joinObjects", "duplicateObjects", "deleteObjects"]);
 
 /** True while the Model sub-mode of the low-poly 3D Studio is showing. */
 export function inModelSubMode(): boolean {

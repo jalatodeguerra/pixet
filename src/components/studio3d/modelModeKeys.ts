@@ -20,8 +20,11 @@ import {
 import { useEditorStore } from "../../store/editorStore";
 import { requestBoxSelect, type ModalRequestKind } from "./three/modalBridge";
 import {
+  deleteSelectedObjects,
   duplicateAndGrab,
+  openAddMenu,
   openOperatorSearch,
+  openShadingMenu,
   startLinkedAtCursor,
   startModelModal,
   toggleProportionalConnected,
@@ -56,7 +59,9 @@ function start(kind: ModalRequestKind): void {
  *                 (hover an edge, wheel / PageUp/PageDown / digits = cuts, click, slide, click)
  *   G G           edge slide (G again inside a grab)   Shift+V   vertex slide
  *   A / Alt+A     select all / none             Ctrl+I      invert selection
- *   X             delete elements               F           fill / bridge
+ *   X             delete elements (Object Mode: delete objects)   F   fill / bridge
+ *   Shift+A       Add menu at the mouse         Z           shading menu at the mouse
+ *   Right-click   mode-aware context menu (a right-drag still pans)
  *   P             separate selection            Ctrl+J      join objects (Object Mode)
  *   Shift+D       duplicate + grab (Esc keeps the duplicate; Object Mode duplicates objects)
  *   H / Shift+H   hide selected / unselected    Alt+H       reveal hidden
@@ -129,6 +134,11 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
 
   if (e.shiftKey && !ctrl && !e.altKey) {
     const k = e.key.toLowerCase();
+    if (k === "a") {
+      e.preventDefault();
+      if (!e.repeat) openAddMenu();
+      return true;
+    }
     if (k === "d") {
       e.preventDefault();
       if (!e.repeat) duplicateAndGrab();
@@ -232,8 +242,19 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
       if (!e.repeat) selectAllElements();
       return true;
     }
+    case "z": {
+      e.preventDefault();
+      if (!e.repeat) openShadingMenu();
+      return true;
+    }
     default:
       break;
+  }
+
+  if (!edit && key === "x") {
+    e.preventDefault();
+    if (!e.repeat) deleteSelectedObjects();
+    return true;
   }
 
   if (!edit) {
