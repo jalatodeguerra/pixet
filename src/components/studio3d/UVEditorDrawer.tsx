@@ -30,6 +30,12 @@ import {
   transformFaceCornerUvs,
 } from "../../engine/model3d/uvOps";
 import { useEditorStore } from "../../store/editorStore";
+import {
+  normalizeTexelDensityAction,
+  selectUvIslandAction,
+  snapUvsToPixelsAction,
+  weldUvsAction,
+} from "./uvActions";
 
 const FACE_SHORT_LABEL: Record<CuboidFaceName, string> = {
   north: "N",
@@ -201,14 +207,30 @@ export function UVEditorDrawer() {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Space") setSpaceHeld(true);
+      // L over the UV view: select the whole UV island of the selected face(s).
+      if (
+        e.code === "KeyL" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLSelectElement) &&
+        !(e.target instanceof HTMLTextAreaElement) &&
+        wrapRef.current?.matches(":hover")
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) selectUvIslandAction();
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === "Space") setSpaceHeld(false);
     };
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp);
     };
   }, [isOpen]);
@@ -1631,6 +1653,54 @@ export function UVEditorDrawer() {
                 >
                   <FlipVertical2 size={11} />
                   <span>Flip V</span>
+                </button>
+              </div>
+              <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="m3d-btn"
+                  style={{ flex: 1, justifyContent: "center" }}
+                  disabled={meshSelectedFaceCount === 0}
+                  data-testid="uv-select-island"
+                  title="Select the whole UV island of the selected faces (L over the UV view)"
+                  onClick={selectUvIslandAction}
+                >
+                  <span>Select Island (L)</span>
+                </button>
+                <button
+                  type="button"
+                  className="m3d-btn"
+                  style={{ flex: 1, justifyContent: "center" }}
+                  disabled={meshSelectedFaceCount === 0}
+                  data-testid="uv-weld"
+                  title="Weld / Stitch: move corners that share a mesh vertex to their average UV"
+                  onClick={weldUvsAction}
+                >
+                  <span>Weld UVs</span>
+                </button>
+              </div>
+              <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="m3d-btn"
+                  style={{ flex: 1, justifyContent: "center" }}
+                  disabled={activeMesh.faces.length === 0}
+                  data-testid="uv-snap-pixels"
+                  title="Round selected (or all) UVs to whole texture pixels"
+                  onClick={() => snapUvsToPixelsAction("drawer")}
+                >
+                  <span>Snap to Pixels</span>
+                </button>
+                <button
+                  type="button"
+                  className="m3d-btn"
+                  style={{ flex: 1, justifyContent: "center" }}
+                  disabled={activeMesh.faces.length === 0}
+                  data-testid="uv-normalize-density"
+                  title={`Scale every UV island to ${pixelEngine.model3d.pixelsPerUnit} texels per world unit (1 world pixel = 1 texel), then re-pack`}
+                  onClick={() => normalizeTexelDensityAction("drawer")}
+                >
+                  <span>Normalize Texel Density</span>
                 </button>
               </div>
               <div className="mode-hint">

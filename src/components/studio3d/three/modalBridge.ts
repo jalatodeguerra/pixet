@@ -67,6 +67,8 @@ export interface EditBridgeHandlers {
   selectLinkedAtCursor(): string | null;
   /** Frames the selected objects (or the whole scene) in the camera. */
   frameSelection(): void;
+  /** Camera right / up directions expressed in the node's mesh space (Project from View); null when unknown. */
+  getViewAxes(nodeId: string): { right: [number, number, number]; up: [number, number, number] } | null;
 }
 
 let editHandlers: EditBridgeHandlers | null = null;
@@ -88,4 +90,11 @@ export function requestFrameSelection(): boolean {
 export function requestSelectLinkedAtCursor(): string | null {
   if (!editHandlers) return "Open the 3D viewport to use select linked";
   return editHandlers.selectLinkedAtCursor();
+}
+
+/** The camera's right / up axes in a node's mesh space, or null when no viewport is mounted. */
+export function requestViewAxes(
+  nodeId: string
+): { right: [number, number, number]; up: [number, number, number] } | null {
+  return editHandlers ? editHandlers.getViewAxes(nodeId) : null;
 }

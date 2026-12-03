@@ -71,6 +71,7 @@ import type {
   Vec3,
 } from "../../../engine/model3d/types";
 import { useEditorStore } from "../../../store/editorStore";
+import { activeSeamKeys } from "../../../engine/model3d/uvUnwrap";
 import { ModalOperatorController } from "./modalController";
 import { registerEditBridge, registerModalBridge } from "./modalBridge";
 import { Paint3DStrokeController } from "./paintRaycaster";
@@ -88,6 +89,8 @@ import {
 import { threeStudioRuntime } from "./ThreeStudioRuntime";
 
 const DEG_TO_RAD = Math.PI / 180;
+/** Edit Mode overlay color of UV seam edges. */
+const SEAM_RED = 0xe5484d;
 /** A right-click that moves less than this (px) opens the context menu; more is a pan. */
 const CONTEXT_MENU_DRAG_PX = 4;
 const RAD_TO_DEG = 180 / Math.PI;
@@ -312,6 +315,15 @@ function buildSubObjectOverlay(
   }
   addLines(darkEdges, EDIT_WIRE, 11);
   addLines(hotEdges, EDIT_ORANGE, 12);
+  // UV seams: red edges (only those on visible faces).
+  const seamPositions: number[] = [];
+  for (const key of activeSeamKeys({ ...node.mesh, faces: visMesh.faces })) {
+    const [a, b] = key.split(":").map(Number);
+    const va = vertices[a];
+    const vb = vertices[b];
+    if (va && vb) seamPositions.push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
+  }
+  addLines(seamPositions, SEAM_RED, 12.5);
   // Sizes are CSS px (three multiplies by the renderer pixel ratio). A light halo under the
   // dark dots and a black ring under the orange ones keep them readable on any face shade.
   addPoints(darkVerts, 0xd8d8d8, 10, 13);
@@ -1436,6 +1448,18 @@ export function ThreeViewport() {
       registerEditBridge({
         selectLinkedAtCursor: () => selectLinkedRef.current(),
         frameSelection: frameSelectionOrScene,
+        getViewAxes: (nodeId) => {
+          const cam = activeCameraRef.current;
+          const obj = nodeObjectByIdRef.current.get(nodeId);
+          if (!cam || !obj) return null;
+          cam.updateMatrixWorld(true);
+          obj.updateMatrixWorld(true);
+          const inv = obj.getWorldQuaternion(new THREE.Quaternion()).invert();
+          const camQ = cam.getWorldQuaternion(new THREE.Quaternion());
+          const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camQ).applyQuaternion(inv);
+          const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camQ).applyQuaternion(inv);
+          return { right: [right.x, right.y, right.z], up: [up.x, up.y, up.z] };
+        },
       }),
     [frameSelectionOrScene]
   );

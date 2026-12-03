@@ -9,6 +9,8 @@ import { extrudeIndividualFaces, shrinkFatten } from "./normalOps.ts";
 import { mutateModel3D } from "./model3dActions.ts";
 import { facesFromSelection, trisToQuads, TRIS_TO_QUADS_DEFAULTS } from "./quadOps.ts";
 import type { ElementSelection } from "./meshSelect.ts";
+import { cubeProjectUnwrap, seamUnwrap, smartUvUnwrap } from "./uvUnwrap.ts";
+import { resolveMaterialTextureSize } from "./uvTexSize.ts";
 import { MAX_SPIN_STEPS, profileCentroid, spinAxisFromIndex, spinEdges, spinProfileEdges, SPIN_AXIS_LABELS, SPIN_CENTER_LABELS } from "./spin.ts";
 import type { PolyMeshData, SelectionGranularity, Vec3 } from "./types.ts";
 
@@ -29,7 +31,10 @@ export type LastOpKind =
   | "mergeByDistance"
   | "shrinkFatten"
   | "extrudeIndividual"
-  | "extrudeNormals";
+  | "extrudeNormals"
+  | "smartUv"
+  | "cubeProject"
+  | "seamUnwrap";
 
 export interface LastOpField {
   key: string;
@@ -75,6 +80,12 @@ export const LAST_OP_FIELDS: Record<LastOpKind, LastOpField[]> = {
     { key: "axis", label: "Axis", step: 1, min: 0, max: 2, integer: true, unit: "", options: SPIN_AXIS_LABELS },
     { key: "center", label: "Center", step: 1, min: 0, max: 1, integer: true, unit: "", options: SPIN_CENTER_LABELS },
   ],
+  smartUv: [
+    { key: "angle", label: "Angle Limit", step: 5, min: 1, max: 180, unit: "deg" },
+    { key: "margin", label: "Island Margin", step: 1, min: 0, max: 16, integer: true },
+  ],
+  cubeProject: [{ key: "margin", label: "Island Margin", step: 1, min: 0, max: 16, integer: true }],
+  seamUnwrap: [{ key: "margin", label: "Island Margin", step: 1, min: 0, max: 16, integer: true }],
   trisToQuads: [
     { key: "faceAngle", label: "Max Face Angle", step: 5, min: 0, max: 180, unit: "deg" },
     { key: "shapeAngle", label: "Max Shape Angle", step: 5, min: 0, max: 180, unit: "deg" },
@@ -95,6 +106,9 @@ export const LAST_OP_TITLES: Record<LastOpKind, string> = {
   shrinkFatten: "Shrink/Fatten",
   extrudeIndividual: "Extrude Individual Faces",
   extrudeNormals: "Extrude Along Normals",
+  smartUv: "Smart UV Project",
+  cubeProject: "Cube Projection",
+  seamUnwrap: "Unwrap",
 };
 
 
@@ -107,7 +121,12 @@ export interface LastOpContext {
   hidden?: ReadonlySet<string>;
   /** Material for quads stitched along loose edges (vertex / edge extrusion). */
   materialId?: string;
+  /** Texture size and node scale the UV unwrap operators pack into. */
+  uv?: { texW: number; texH: number; scale: Vec3 };
 }
+
+export const SMART_UV_DEFAULTS: LastOpParams = { angle: 66, margin: 1 };
+export const UNWRAP_DEFAULTS: LastOpParams = { margin: 1 };
 
 export const TRIS_TO_QUADS_PARAMS: LastOpParams = {
   faceAngle: TRIS_TO_QUADS_DEFAULTS.faceAngle,
@@ -150,6 +169,23 @@ export function applyLastOperation(
     const present = new Set(res.mesh.faces.map((f) => f.id));
     const keep = ids.filter((id) => present.has(id));
     return { mesh: res.mesh, granularity: "face", selection: { ...none, faces: keep } };
+  }
+  if (kind === "smartUv" || kind === "cubeProject" || kind === "seamUnwrap") {
+    const picked = facesFromSelection(mesh, granularity, sel);
+    const ids = picked ?? mesh.faces.filter((f) => !ctx.hidden?.has(f.id)).map((f) => f.id);
+    if (ids.length === 0) return null;
+    const out = clonePolyMeshData(mesh);
+    const uv = {
+      texW: ctx.uv?.texW ?? 64,
+      texH: ctx.uv?.texH ?? 64,
+      paddingPx: Math.round(params.margin ?? 1),
+      scale: ctx.uv?.scale,
+    };
+    const set = new Set(ids);
+    if (kind === "smartUv") smartUvUnwrap(out, set, params.angle ?? SMART_UV_DEFAULTS.angle, uv);
+    else if (kind === "cubeProject") cubeProjectUnwrap(out, set, uv);
+    else seamUnwrap(out, set, uv);
+    return { mesh: out, granularity, selection: sel };
   }
   if (kind === "spin") {
     const profile = spinProfileEdges(mesh, granularity, sel);
@@ -328,6 +364,10 @@ export function rerunLastOperation(params: LastOpParams): boolean {
         pivot: node.transform.pivot,
         hidden: new Set(m.hiddenFaces[op.nodeId] ?? []),
         materialId: node.mesh.faces[0]?.materialId ?? m.materials[0]?.id ?? DEFAULT_MODEL3D_MATERIAL_ID,
+        uv: (() => {
+          const tex = resolveMaterialTextureSize(node.mesh.faces[0]?.materialId);
+          return { texW: tex.width, texH: tex.height, scale: node.transform.scale };
+        })(),
       }
     );
     if (!res) return;
