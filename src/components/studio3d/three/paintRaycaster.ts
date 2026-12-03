@@ -49,6 +49,8 @@ export interface Paint3DRayHit {
   pixel: [number, number];
   cornerIndex: number;
   worldPoint: THREE.Vector3;
+  /** The mesh the ray hit (its matrixWorld is the node's world transform; used to mirror strokes). */
+  object?: THREE.Object3D;
 }
 
 export interface Paint3DRaycastParams {
@@ -62,6 +64,24 @@ export interface Paint3DRaycastParams {
   defaultTextureWidth?: number;
   defaultTextureHeight?: number;
   raycaster?: THREE.Raycaster;
+  /**
+   * Cast the mirror image of the pointer ray instead: reflected across the local X plane of the
+   * object with this world matrix (the plane through the node pivot). Used by Mirror X painting.
+   */
+  mirrorMatrixWorld?: THREE.Matrix4;
+}
+
+/** Reflects a world-space ray across the local X plane (x = 0) of the object with `matrixWorld`. */
+export function mirrorRayAcrossLocalX(ray: THREE.Ray, matrixWorld: THREE.Matrix4): void {
+  const inv = matrixWorld.clone().invert();
+  const o = ray.origin.clone().applyMatrix4(inv);
+  const p = ray.origin.clone().add(ray.direction).applyMatrix4(inv);
+  o.x = -o.x;
+  p.x = -p.x;
+  o.applyMatrix4(matrixWorld);
+  p.applyMatrix4(matrixWorld);
+  ray.origin.copy(o);
+  ray.direction.copy(p.sub(o).normalize());
 }
 
 export interface Paint3DStrokeOptions {
@@ -72,6 +92,8 @@ export interface Paint3DStrokeOptions {
   primaryColor?: string;
   primaryAlpha?: number;
   lockToInitialFace?: boolean;
+  /** Mirror the stroke across the model's X plane (header Mirror X). */
+  mirrorX?: boolean;
   shiftKey?: boolean;
   textureSizeByMaterialId?: ReadonlyMap<string, MaterialTextureInfo>;
   defaultTextureWidth?: number;
@@ -341,6 +363,7 @@ export function raycastModel3DPaintHit(
 
   const raycaster = params.raycaster ?? new THREE.Raycaster();
   raycaster.setFromCamera(ndc, camera);
+  if (params.mirrorMatrixWorld) mirrorRayAcrossLocalX(raycaster.ray, params.mirrorMatrixWorld);
   const hits = raycaster.intersectObjects(
     pickableMeshes as THREE.Object3D[],
     false
@@ -401,6 +424,7 @@ export function raycastModel3DPaintHit(
       pixel: [pixel[0], pixel[1]],
       cornerIndex,
       worldPoint: hit.point.clone(),
+      object: hit.object,
     };
   }
 
@@ -765,6 +789,7 @@ export class Paint3DStrokeController {
   private initialFace: { nodeId: string; faceId: string } | null = null;
   private initialFaceMask: FaceUvPolygonMask | null = null;
   private lastHit: Paint3DRayHit | null = null;
+  private lastMirrorHit: Paint3DRayHit | null = null;
   private lastClientX = 0;
   private lastClientY = 0;
   private lastVertexPaintKey = "";
@@ -854,6 +879,7 @@ export class Paint3DStrokeController {
     this.initialFace = { nodeId: hit.nodeId, faceId: hit.faceId };
     this.initialFaceMask = buildFaceUvMask(hitNode, hit.faceId);
     this.lastHit = hit;
+    this.lastMirrorHit = null;
     this.lastVertexPaintKey = "";
 
     // Eyedropper is immediate (no undo entry)
@@ -872,6 +898,7 @@ export class Paint3DStrokeController {
         changed: false,
       };
       this.applyVertexColorAtHit(hit, engine, Boolean(opts.shiftKey));
+      this.mirrorBegin(hit, clientX, clientY, rayParams, engine);
       return true;
     }
 
@@ -909,11 +936,13 @@ export class Paint3DStrokeController {
 
       if (opts.tool === "fillFace") {
         this.applyFillFace(hit, engine);
+        this.mirrorBegin(hit, clientX, clientY, rayParams, engine);
         this.endStroke();
         return true;
       }
 
       this.stampAtHit(hit, engine);
+      this.mirrorBegin(hit, clientX, clientY, rayParams, engine);
       return true;
     }
 
@@ -934,11 +963,13 @@ export class Paint3DStrokeController {
 
       if (opts.tool === "fillFace") {
         this.applyFillFace(hit, engine);
+        this.mirrorBegin(hit, clientX, clientY, rayParams, engine);
         this.endStroke();
         return true;
       }
 
       this.stampAtHit(hit, engine);
+      this.mirrorBegin(hit, clientX, clientY, rayParams, engine);
       return true;
     }
 
@@ -990,12 +1021,14 @@ export class Paint3DStrokeController {
 
       if (!hit) {
         this.lastHit = null;
+        this.lastMirrorHit = null;
         continue;
       }
 
       const hitNode = engine.getNode(hit.nodeId);
       if (!hitNode || hitNode.locked) {
         this.lastHit = null;
+        this.lastMirrorHit = null;
         continue;
       }
 
@@ -1016,6 +1049,7 @@ export class Paint3DStrokeController {
           Boolean(this.strokeOpts.shiftKey)
         );
         this.lastHit = hit;
+        this.mirrorContinue(hit, sx, sy, rayParams, engine);
         continue;
       }
 
@@ -1039,10 +1073,92 @@ export class Paint3DStrokeController {
       }
 
       this.lastHit = hit;
+      this.mirrorContinue(hit, sx, sy, rayParams, engine);
     }
 
     this.lastClientX = clientX;
     this.lastClientY = clientY;
+  }
+
+  /** The mirror-image hit (Mirror X) for the pointer at client coordinates, or null. */
+  private mirrorHitFor(
+    hit: Paint3DRayHit,
+    clientX: number,
+    clientY: number,
+    rayParams: Omit<Paint3DRaycastParams, "clientX" | "clientY">,
+    engine: Model3DEngine
+  ): Paint3DRayHit | null {
+    const opts = this.strokeOpts;
+    if (!opts?.mirrorX || opts.lockToInitialFace || !hit.object) return null;
+    if (opts.tool === "eyedropper") return null;
+    hit.object.updateMatrixWorld(true);
+    const mirrored = raycastModel3DPaintHit({
+      ...rayParams,
+      clientX,
+      clientY,
+      engine,
+      textureSizeByMaterialId: opts.textureSizeByMaterialId ?? rayParams.textureSizeByMaterialId,
+      defaultTextureWidth: opts.defaultTextureWidth ?? rayParams.defaultTextureWidth,
+      defaultTextureHeight: opts.defaultTextureHeight ?? rayParams.defaultTextureHeight,
+      mirrorMatrixWorld: hit.object.matrixWorld,
+    });
+    if (!mirrored) return null;
+    const node = engine.getNode(mirrored.nodeId);
+    return node && !node.locked ? mirrored : null;
+  }
+
+  /** True when the mirrored hit lands on the very texel of the original (the stroke sits on the plane). */
+  private sameTexel(a: Paint3DRayHit, b: Paint3DRayHit): boolean {
+    return a.nodeId === b.nodeId && a.faceId === b.faceId && a.pixel[0] === b.pixel[0] && a.pixel[1] === b.pixel[1];
+  }
+
+  private mirrorBegin(
+    hit: Paint3DRayHit,
+    clientX: number,
+    clientY: number,
+    rayParams: Omit<Paint3DRaycastParams, "clientX" | "clientY">,
+    engine: Model3DEngine
+  ): void {
+    const mirrored = this.mirrorHitFor(hit, clientX, clientY, rayParams, engine);
+    this.lastMirrorHit = mirrored;
+    if (!mirrored || this.sameTexel(hit, mirrored)) return;
+    const tool = this.strokeOpts?.tool;
+    if (this.activeTarget?.kind === "vertexColor") {
+      this.applyVertexColorAtHit(mirrored, engine, Boolean(this.strokeOpts?.shiftKey));
+    } else if (tool === "fillFace") {
+      this.applyFillFace(mirrored, engine);
+    } else {
+      this.stampAtHit(mirrored, engine);
+    }
+  }
+
+  private mirrorContinue(
+    hit: Paint3DRayHit,
+    clientX: number,
+    clientY: number,
+    rayParams: Omit<Paint3DRaycastParams, "clientX" | "clientY">,
+    engine: Model3DEngine
+  ): void {
+    if (!this.strokeOpts?.mirrorX) return;
+    const mirrored = this.mirrorHitFor(hit, clientX, clientY, rayParams, engine);
+    if (!mirrored) {
+      this.lastMirrorHit = null;
+      return;
+    }
+    const prev = this.lastMirrorHit;
+    this.lastMirrorHit = mirrored;
+    if (this.sameTexel(hit, mirrored)) return;
+    if (this.activeTarget?.kind === "vertexColor") {
+      this.applyVertexColorAtHit(mirrored, engine, Boolean(this.strokeOpts.shiftKey));
+      return;
+    }
+    if (prev && prev.nodeId === mirrored.nodeId && prev.faceId === mirrored.faceId) {
+      for (const pt of plotBresenhamLine(prev.pixel[0], prev.pixel[1], mirrored.pixel[0], mirrored.pixel[1])) {
+        this.stampPixelCoord(mirrored, pt.x, pt.y, engine);
+      }
+    } else {
+      this.stampAtHit(mirrored, engine);
+    }
   }
 
   endStroke(): boolean {
@@ -1139,6 +1255,7 @@ export class Paint3DStrokeController {
     this.initialFace = null;
     this.initialFaceMask = null;
     this.lastHit = null;
+    this.lastMirrorHit = null;
     this.lastVertexPaintKey = "";
   }
 

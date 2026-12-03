@@ -31,10 +31,12 @@ const SUBMENU_OPS: Record<string, ViewportPopupKind> = {
   extrudeMenu: "extrude",
   applyMenu: "apply",
   originMenu: "origin",
+  unwrapMenu: "unwrap",
+  edgeMenu: "edgeMenu",
 };
 
 /** Operator ids listed by the X / M / Alt+E menus (a null is a separator). */
-type OperatorMenuKind = "delete" | "merge" | "extrude" | "apply" | "origin";
+type OperatorMenuKind = "delete" | "merge" | "extrude" | "apply" | "origin" | "unwrap" | "edgeMenu";
 
 const OP_MENUS: Record<OperatorMenuKind, { title: string; ids: Array<string | null> }> = {
   delete: {
@@ -65,6 +67,27 @@ const OP_MENUS: Record<OperatorMenuKind, { title: string; ids: Array<string | nu
   origin: {
     title: "Set Origin",
     ids: ["originGeometry", "originBottom", null, "geometryToOrigin"],
+  },
+  unwrap: {
+    title: "UV Unwrap",
+    ids: [
+      "uvUnwrap",
+      "uvSmart",
+      "uvCube",
+      "uvView",
+      "uvFollowActive",
+      null,
+      "uvNormalizeDensity",
+      "uvSnapPixels",
+      null,
+      "markSeam",
+      "clearSeam",
+      "clearAllSeams",
+    ],
+  },
+  edgeMenu: {
+    title: "Edge",
+    ids: ["markSeam", "clearSeam", "clearAllSeams"],
   },
 };
 

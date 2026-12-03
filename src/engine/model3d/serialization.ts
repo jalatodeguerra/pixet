@@ -9,7 +9,7 @@ import {
   createDefaultTransform,
   DEFAULT_MODEL3D_MATERIAL_ID,
 } from "./Model3DEngine.ts";
-import { setLooseEdges } from "./looseEdges.ts";
+import { normalizeLooseEdges, setLooseEdges } from "./looseEdges.ts";
 import { sanitizeModifiers } from "./modifierTypes.ts";
 import type {
   ColliderKind,
@@ -234,6 +234,13 @@ function parsePolyMesh(raw: unknown): PolyMeshData {
         Array.isArray(e) ? [Number(e[0]), Number(e[1])] : [-1, -1]
       )
     );
+  }
+  if (Array.isArray(raw.seams)) {
+    const seams = normalizeLooseEdges(
+      raw.seams.map((e): [number, number] => (Array.isArray(e) ? [Number(e[0]), Number(e[1])] : [-1, -1])),
+      vertices.length
+    );
+    if (seams.length > 0) mesh.seams = seams;
   }
   return mesh;
 }

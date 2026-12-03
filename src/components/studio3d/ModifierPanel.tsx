@@ -189,6 +189,36 @@ function ModifierParams({ nodeId, mod }: { nodeId: string; mod: ModelModifier })
             min={0}
             onCommit={(v) => patch({ mergeThresholdPx: v })}
           />
+          <span className="m3d-mod-vec-label">Mirrored copy UVs</span>
+          <div className="m3d-mod-axes">
+            <button
+              type="button"
+              className={`m3d-btn-compact ${mod.flipU ? "active" : ""}`}
+              data-testid="m3d-mirror-flipu"
+              title="Flip the mirrored copy's UVs horizontally (about the source UV bounds)"
+              onClick={() => patch({ flipU: !mod.flipU })}
+            >
+              Flip U
+            </button>
+            <button
+              type="button"
+              className={`m3d-btn-compact ${mod.flipV ? "active" : ""}`}
+              data-testid="m3d-mirror-flipv"
+              title="Flip the mirrored copy's UVs vertically"
+              onClick={() => patch({ flipV: !mod.flipV })}
+            >
+              Flip V
+            </button>
+          </div>
+          <NumField
+            label="Offset U (px)"
+            value={mod.offsetU}
+            step={1}
+            onCommit={(v) => patch({ offsetU: v })}
+          />
+          {mod.offsetU !== 0 && (
+            <span className="mode-hint">The mirrored copy samples a different texture area, so it can be painted on its own.</span>
+          )}
         </>
       );
     case "array":
@@ -316,6 +346,140 @@ function ModifierParams({ nodeId, mod }: { nodeId: string; mod: ModelModifier })
       );
     case "triangulate":
       return <span className="mode-hint">Splits every quad into two triangles.</span>;
+    case "simpleDeform":
+      return (
+        <>
+          <label className="m3d-field-label">
+            <span>Mode</span>
+            <select
+              className="m3d-select"
+              data-testid="m3d-deform-mode"
+              value={mod.mode}
+              onChange={(e) => patch({ mode: e.target.value })}
+            >
+              <option value="bend">Bend</option>
+              <option value="taper">Taper</option>
+              <option value="twist">Twist</option>
+            </select>
+          </label>
+          <div className="m3d-mod-axes" title="Axis the deformation runs along">
+            {(["x", "y", "z"] as const).map((ax) => (
+              <button
+                key={ax}
+                type="button"
+                className={`m3d-btn-compact ${mod.axis === ax ? "active" : ""}`}
+                onClick={() => patch({ axis: ax })}
+              >
+                {ax.toUpperCase()}
+              </button>
+            ))}
+          </div>
+          {mod.mode === "taper" ? (
+            <NumField
+              label="Factor"
+              value={mod.factor}
+              step={0.1}
+              min={-10}
+              max={10}
+              onCommit={(v) => patch({ factor: v })}
+            />
+          ) : (
+            <NumField
+              label="Angle (deg)"
+              value={mod.angleDeg}
+              step={5}
+              min={-720}
+              max={720}
+              onCommit={(v) => patch({ angleDeg: v })}
+            />
+          )}
+          <span className="mode-hint">
+            {mod.mode === "bend"
+              ? "Arcs the mesh over its length on the axis; the low end stays put."
+              : mod.mode === "twist"
+                ? "Rotates each slice about the pivot; the angle is the total twist."
+                : "Scales the cross section about the pivot: 1 + factor along the length."}
+          </span>
+        </>
+      );
+    case "decimate":
+      return (
+        <>
+          <label className="m3d-field-label">
+            <span>Mode</span>
+            <select
+              className="m3d-select"
+              data-testid="m3d-decimate-mode"
+              value={mod.mode}
+              onChange={(e) => patch({ mode: e.target.value })}
+            >
+              <option value="collapse">Collapse (ratio)</option>
+              <option value="planar">Planar (tris to quads)</option>
+            </select>
+          </label>
+          {mod.mode === "collapse" ? (
+            <NumField
+              label="Ratio (0.01..1)"
+              value={mod.ratio}
+              step={0.05}
+              min={0.01}
+              max={1}
+              onCommit={(v) => patch({ ratio: v })}
+            />
+          ) : (
+            <NumField
+              label="Max angle (deg)"
+              value={mod.angleDeg}
+              step={1}
+              min={0}
+              max={90}
+              onCommit={(v) => patch({ angleDeg: v })}
+            />
+          )}
+        </>
+      );
+    case "screw":
+      return (
+        <>
+          <div className="m3d-mod-axes" title="Axis through the node pivot">
+            {(["x", "y", "z"] as const).map((ax) => (
+              <button
+                key={ax}
+                type="button"
+                className={`m3d-btn-compact ${mod.axis === ax ? "active" : ""}`}
+                onClick={() => patch({ axis: ax })}
+              >
+                {ax.toUpperCase()}
+              </button>
+            ))}
+          </div>
+          <div className="m3d-inline-pair">
+            <NumField
+              label="Angle (deg)"
+              value={mod.angleDeg}
+              step={15}
+              min={-720}
+              max={720}
+              onCommit={(v) => patch({ angleDeg: v })}
+            />
+            <NumField
+              label="Steps"
+              value={mod.steps}
+              min={1}
+              max={MODIFIER_LIMITS.maxScrewSteps}
+              integer
+              onCommit={(v) => patch({ steps: v })}
+            />
+          </div>
+          <NumField
+            label="Height (px)"
+            value={mod.screwPx}
+            step={1}
+            onCommit={(v) => patch({ screwPx: v })}
+          />
+          <span className="mode-hint">Sweeps the mesh's wire edges (or open boundary) around the pivot axis.</span>
+        </>
+      );
     case "spriteExtrude":
       return (
         <>

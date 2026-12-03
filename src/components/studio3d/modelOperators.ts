@@ -61,6 +61,17 @@ import {
   type ModalRequestKind,
 } from "./three/modalBridge";
 import { applyStudio3DCameraPreset } from "./studio3dActions";
+import {
+  clearAllSeamsAction,
+  cubeProjectionAction,
+  followActiveQuadsAction,
+  markSeamAction,
+  normalizeTexelDensityAction,
+  projectFromViewAction,
+  seamUnwrapAction,
+  smartUvProjectAction,
+  snapUvsToPixelsAction,
+} from "./uvActions";
 import { openViewportPopupAtMouse } from "./viewportPopups";
 
 /**
@@ -195,6 +206,16 @@ export function runNumpadView(code: string, ctrl: boolean): boolean {
 /** Ctrl+A (Object Mode): the Apply menu at the mouse. */
 export function openApplyMenu(): void {
   openViewportPopupAtMouse("apply");
+}
+
+/** U (Edit Mode): the UV Unwrap menu at the mouse. */
+export function openUnwrapMenu(): void {
+  openViewportPopupAtMouse("unwrap");
+}
+
+/** Ctrl+E (Edit Mode): the Edge menu (Mark / Clear Seam) at the mouse. */
+export function openEdgeMenu(): void {
+  openViewportPopupAtMouse("edgeMenu");
 }
 
 /** Object > Set Origin: the menu at the mouse. */
@@ -370,6 +391,18 @@ export const MODEL_OPERATORS: ModelOperator[] = [
   { id: "originGeometry", title: "Origin to Geometry", category: "Object Mode", shortcut: "", keywords: ["set origin", "pivot", "center", "bounding box"], run: () => setOriginSelected("geometry") },
   { id: "originBottom", title: "Origin to Bottom Center", category: "Object Mode", shortcut: "", keywords: ["set origin", "pivot", "feet", "floor", "godot"], run: () => setOriginSelected("bottom") },
   { id: "geometryToOrigin", title: "Geometry to Origin", category: "Object Mode", shortcut: "", keywords: ["set origin", "pivot", "center", "move mesh"], run: () => setOriginSelected("geometryToOrigin") },
+  { id: "unwrapMenu", title: "UV Unwrap…", category: "Edit Mode", shortcut: "U", keywords: ["uv", "unwrap", "projection", "seam", "texture"], run: openUnwrapMenu },
+  { id: "uvUnwrap", title: "Unwrap (Seams)", category: "Edit Mode", shortcut: "", keywords: ["uv", "seam", "conformal", "lscm", "flatten"], run: seamUnwrapAction },
+  { id: "uvSmart", title: "Smart UV Project", category: "Edit Mode", shortcut: "", keywords: ["uv", "unwrap", "angle", "island", "pack"], run: smartUvProjectAction },
+  { id: "uvCube", title: "Cube Projection", category: "Edit Mode", shortcut: "", keywords: ["uv", "unwrap", "box", "blocky"], run: cubeProjectionAction },
+  { id: "uvView", title: "Project from View", category: "Edit Mode", shortcut: "", keywords: ["uv", "unwrap", "camera", "front", "side"], run: projectFromViewAction },
+  { id: "uvFollowActive", title: "Follow Active Quads", category: "Edit Mode", shortcut: "", keywords: ["uv", "unwrap", "strip", "straighten", "rows", "road", "pipe"], run: followActiveQuadsAction },
+  { id: "uvNormalizeDensity", title: "Normalize Texel Density", category: "Edit Mode", shortcut: "", keywords: ["uv", "pixels per unit", "ppu", "scale", "islands", "texel"], run: () => normalizeTexelDensityAction("edit") },
+  { id: "uvSnapPixels", title: "Snap UVs to Pixels", category: "Edit Mode", shortcut: "", keywords: ["uv", "round", "pixel perfect", "grid"], run: () => snapUvsToPixelsAction("edit") },
+  { id: "edgeMenu", title: "Edge…", category: "Edit Mode", shortcut: "Ctrl+E", keywords: ["menu", "seam", "crease"], run: openEdgeMenu },
+  { id: "markSeam", title: "Mark Seam", category: "Edit Mode", shortcut: "", keywords: ["uv", "cut", "edge", "unwrap"], run: () => markSeamAction(true) },
+  { id: "clearSeam", title: "Clear Seam", category: "Edit Mode", shortcut: "", keywords: ["uv", "edge", "unwrap", "remove"], run: () => markSeamAction(false) },
+  { id: "clearAllSeams", title: "Clear All Seams", category: "Edit Mode", shortcut: "", keywords: ["uv", "edge", "unwrap", "remove", "reset"], run: clearAllSeamsAction },
   { id: "circleSelect", title: "Circle Select", category: "Edit Mode", shortcut: "C", keywords: ["brush", "paint selection", "lasso"], run: startCircleSelect },
   { id: "selectBoundaryLoop", title: "Select Boundary Loop", category: "Edit Mode", shortcut: "", keywords: ["outline", "border", "hole", "open edges", "region"], run: selectBoundaryLoopAction },
   { id: "selectNonManifold", title: "Select Non-Manifold", category: "Edit Mode", shortcut: "", keywords: ["holes", "open edges", "loose", "wire", "cleanup", "watertight", "export"], run: selectNonManifoldAction },
@@ -392,6 +425,8 @@ const EDIT_ONLY = new Set([
   "mergeCenter", "mergeFirst", "mergeLast", "mergeCollapse", "mergeByDistance", "deleteVertices", "deleteEdges", "deleteFaces", "deleteOnlyFaces",
   "dissolve", "dissolveVertices", "dissolveEdges", "dissolveFaces", "shrinkFatten", "extrudeMenu", "extrudeNormals", "extrudeIndividual",
   "recalcNormals", "flipNormals", "circleSelect", "selectBoundaryLoop", "selectNonManifold",
+  "unwrapMenu", "uvUnwrap", "uvSmart", "uvCube", "uvView", "uvFollowActive", "uvNormalizeDensity", "uvSnapPixels",
+  "edgeMenu", "markSeam", "clearSeam", "clearAllSeams",
 ]);
 const OBJECT_ONLY = new Set([
   "joinObjects", "duplicateObjects", "deleteObjects",

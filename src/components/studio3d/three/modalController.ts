@@ -79,6 +79,7 @@ import {
 } from "../../../engine/model3d/model3dActions";
 import { MAX_BEVEL_SEGMENTS, MIN_BEVEL_SEGMENTS } from "../../../engine/model3d/bevelAll";
 import { clipVerticesToPlanes, mirrorClipPlanes } from "../../../engine/model3d/mirrorClip";
+import { anySymmetry, applySymmetry, buildSymmetryMaps, type SymmetryMap } from "../../../engine/model3d/symmetry";
 import { averagedVertexNormals, extrudeIndividualFaces, shrinkFatten } from "../../../engine/model3d/normalOps";
 import {
   activeElementPoint,
@@ -174,6 +175,8 @@ interface EditTarget {
   positionsPx?: Vec3[];
   /** Individual Origins: each connected selected island rotates / scales about its own center (world). */
   islands?: Array<{ vertices: number[]; pivotWorld: Vec3 }>;
+  /** Live symmetry (header Mirror X / Y / Z): counterpart maps, so the mirrored vertices follow. */
+  symmetry?: { maps: SymmetryMap[]; center: Vec3; label: string };
 }
 
 interface ScalarTarget {
@@ -610,6 +613,16 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       space: this.meshSpace(obj, node),
       visMesh: visibleMesh(node),
     };
+    const st = useEditorStore.getState().studio3d;
+    const symAxes = { x: st.mirrorX, y: st.mirrorY, z: st.mirrorZ };
+    if (anySymmetry(symAxes)) {
+      const label = `Mirror ${[symAxes.x ? "X" : "", symAxes.y ? "Y" : "", symAxes.z ? "Z" : ""].join("")}`;
+      session.edit.symmetry = {
+        maps: buildSymmetryMaps(node.mesh.vertices, symAxes, node.transform.pivot),
+        center: node.transform.pivot,
+        label,
+      };
+    }
     if (kind !== "grab" && this.pivotSetting() === "individual") {
       const eng = pixelEngine.model3d;
       const gran = eng.selectionGranularity;
@@ -1366,6 +1379,9 @@ export class ModalOperatorController implements ModalBridgeHandlers {
             ? transformMeshVerticesProportional(edit.baseMesh, edit.vertexIndices, prop, edit.space, op, toVec3(s.pivotWorld))
             : transformMeshVerticesByOp(edit.baseMesh, edit.vertexIndices, edit.space, op, toVec3(s.pivotWorld));
         }
+        if (edit.symmetry && node.mesh) {
+          applySymmetry(edit.baseMesh.vertices, node.mesh.vertices, edit.symmetry.maps, edit.symmetry.center);
+        }
         clipping = mirrorClipPlanes(node.modifiers, node.transform.pivot);
         if (clipping.length > 0 && node.mesh) clipVerticesToPlanes(edit.baseMesh.vertices, node.mesh.vertices, clipping);
         this.refreshGeometry(edit.nodeObj, node);
@@ -1378,6 +1394,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     }
     const hudExtras = this.hudExtras(s, prop !== null || objProp !== null);
     if (clipping.length > 0) hudExtras.push("Clipping");
+    if (s.edit?.symmetry) hudExtras.push(s.edit.symmetry.label);
     this.ctx.setHud(
       formatModalHud({
         kind: s.kind,

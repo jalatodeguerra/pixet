@@ -29,6 +29,8 @@ import {
   openMergeMenu,
   openApplyMenu,
   openOperatorSearch,
+  openUnwrapMenu,
+  openEdgeMenu,
   openShadingMenu,
   runNumpadView,
   startCircleSelect,
@@ -102,6 +104,10 @@ function start(kind: ModalRequestKind): void {
  *   / (or Numpad /)  Local View: isolate the selected objects, again restores (view-only)
  *                 (numpad keys match on e.code, so they never clash with the top-row 1 / 2 / 3
  *                 select modes or the Ctrl+digit workspace shortcuts)
+ *   U             UV Unwrap menu at the mouse (Edit Mode): Unwrap (seams), Smart UV Project, Cube Projection,
+ *                 Project from View, Follow Active Quads (last selected face is the active one),
+ *                 Normalize Texel Density, Snap UVs to Pixels, Mark / Clear Seam
+ *   Ctrl+E        Edge menu at the mouse (Edit Mode): Mark Seam, Clear Seam, Clear All Seams (seams draw red)
  *   F3            operator search (also: Spin, Subdivide Smooth) (Edit / Object Mode operators, Enter runs)
  *
  * Mouse (Edit Mode): click selects, Shift+click toggles, Ctrl+click selects the shortest
@@ -277,6 +283,11 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
       if (!e.repeat) dissolveSelectedElements();
       return true;
     }
+    if (key === "e") {
+      e.preventDefault(); // browsers focus the address / search bar on Ctrl+E
+      if (!e.repeat) openEdgeMenu();
+      return true;
+    }
     return false;
   }
 
@@ -330,7 +341,7 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
 
   if (!edit) {
     // E / I / M / X only act on geometry; in Object Mode they must not trigger gizmo or Draw shortcuts.
-    if (key === "e" || key === "i" || key === "m" || key === "o" || key === "x" || key === "f" || key === "p" || key === "h" || key === "l") {
+    if (key === "e" || key === "i" || key === "m" || key === "o" || key === "x" || key === "f" || key === "p" || key === "h" || key === "l" || key === "u") {
       e.preventDefault();
       return true;
     }
@@ -373,6 +384,10 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
     case "p":
       e.preventDefault();
       if (!e.repeat) separateSelectedElements();
+      return true;
+    case "u":
+      e.preventDefault();
+      if (!e.repeat) openUnwrapMenu();
       return true;
     case "h":
       e.preventDefault();
