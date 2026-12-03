@@ -17,7 +17,10 @@ import {
 import { clonePolyMeshData } from "../../../engine/model3d/Model3DEngine";
 import {
   falloffLabel,
+  objectProportionalWeights,
+  type ObjectProportionalNode,
   proportionalWeights,
+  weightedOp,
   stepProportionalSize,
   transformMeshVerticesProportional,
 } from "../../../engine/model3d/proportional";
@@ -161,6 +164,10 @@ interface ObjectTarget {
   parentNode: ModelNode | undefined;
   baseTransform: Transform3D;
   baseWorld: THREE.Matrix4;
+  /** Proportional editing: strength of the operation on this (unselected) node; undefined for selected ones. */
+  weight?: number;
+  /** Proportional editing: the node was moved by this session and must be restored when its weight drops to 0. */
+  touched?: boolean;
 }
 
 /** Edge slide (G G) / vertex slide (Shift+V) state of a grab session. */
@@ -237,6 +244,12 @@ interface ModalSession {
   snapSet?: SnapSet;
   /** Cached proportional weights and the settings they were computed for. */
   prop?: { key: string; weights: Map<number, number> };
+  /** Object Mode proportional editing: unselected candidates and cached weights. */
+  propObjects?: ObjectTarget[];
+  objProp?: { key: string; weights: Map<string, number> };
+  /** Every node's origin (world * ppu) at the start of the session, for the weights. */
+  propNodes?: ObjectProportionalNode[];
+  propSelected?: Set<string>;
   propCircle: THREE.LineLoop | null;
   edit?: EditTarget;
   scalar?: ScalarTarget;
@@ -493,6 +506,23 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     return null;
   }
 
+  private makeObjectTarget(node: ModelNode, obj: THREE.Object3D): ObjectTarget {
+    const engine = pixelEngine.model3d;
+    obj.updateMatrixWorld(true);
+    return {
+      node,
+      obj,
+      parentNode: node.parentId ? engine.getNode(node.parentId) : undefined,
+      baseTransform: {
+        position: [...node.transform.position],
+        rotation: [...node.transform.rotation],
+        scale: [...node.transform.scale],
+        pivot: [...node.transform.pivot],
+      },
+      baseWorld: obj.matrixWorld.clone(),
+    };
+  }
+
   private beginObjectTransform(kind: "grab" | "rotate" | "scale", beforeSnap: string): string | null {
     const engine = pixelEngine.model3d;
     const selected = new Set(engine.selectedNodeIds);
@@ -512,19 +542,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       if (ancestorSelected) continue;
       const obj = objMap.get(id);
       if (!obj) continue;
-      obj.updateMatrixWorld(true);
-      objects.push({
-        node,
-        obj,
-        parentNode: node.parentId ? engine.getNode(node.parentId) : undefined,
-        baseTransform: {
-          position: [...node.transform.position],
-          rotation: [...node.transform.rotation],
-          scale: [...node.transform.scale],
-          pivot: [...node.transform.pivot],
-        },
-        baseWorld: obj.matrixWorld.clone(),
-      });
+      objects.push(this.makeObjectTarget(node, obj));
     }
     if (objects.length === 0) return "Select an unlocked node first";
     const pivot = new THREE.Vector3();
@@ -532,6 +550,25 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     pivot.multiplyScalar(1 / objects.length);
     const session = this.makeSession(kind, beforeSnap, pivot, null);
     session.objects = objects;
+    // Unselected nodes that proportional editing may drag along (their base state is captured now).
+    session.propObjects = [];
+    session.propNodes = [];
+    session.propSelected = selected;
+    const ppu = this.ppu();
+    for (const node of engine.nodes) {
+      const obj = objMap.get(node.id);
+      if (!obj) continue;
+      obj.updateMatrixWorld(true);
+      const p = new THREE.Vector3().setFromMatrixPosition(obj.matrixWorld);
+      session.propNodes.push({
+        id: node.id,
+        parentId: node.parentId,
+        locked: node.locked,
+        position: [p.x * ppu, p.y * ppu, p.z * ppu],
+      });
+      if (node.locked || selected.has(node.id)) continue;
+      session.propObjects.push({ ...this.makeObjectTarget(node, obj), weight: 0 });
+    }
     this.begin(session);
     return null;
   }
@@ -874,6 +911,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
 
     const op = this.resolveOpWithSnap(s);
     const prop = this.proportionalWeights(s);
+    let objProp: Map<string, number> | null = null;
     if (s.edit) {
       const node = engine.getNode(s.edit.nodeId);
       if (node) {
@@ -896,7 +934,10 @@ export class ModalOperatorController implements ModalBridgeHandlers {
         this.refreshGeometry(s.edit.nodeObj, node);
       }
     } else if (s.objects) {
-      this.applyToObjects(s.objects, op, s.pivotWorld);
+      objProp = this.objectProportionalWeights(s);
+      const extra = s.propObjects ?? [];
+      for (const t of extra) t.weight = objProp?.get(t.node.id) ?? 0;
+      this.applyToObjects([...s.objects, ...extra], op, s.pivotWorld);
     }
     this.ctx.setHud(
       formatModalHud({
@@ -906,10 +947,10 @@ export class ModalOperatorController implements ModalBridgeHandlers {
         typed: s.typed,
         op,
         snap: s.snap,
-        extras: this.hudExtras(s, prop !== null),
+        extras: this.hudExtras(s, prop !== null || objProp !== null),
       })
     );
-    this.syncPropCircle(s, prop !== null, op);
+    this.syncPropCircle(s, prop !== null || objProp !== null, op);
     this.ctx.requestRender();
   }
 
@@ -1015,6 +1056,23 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     return weights;
   }
 
+  /** Object Mode: weights of the unselected nodes near the selection, or null when proportional editing is off. */
+  private objectProportionalWeights(s: ModalSession): Map<string, number> | null {
+    const st = useEditorStore.getState().studio3d;
+    if (!st.proportional || !s.objects || !s.propObjects) return null;
+    if (s.kind !== "grab" && s.kind !== "rotate" && s.kind !== "scale") return null;
+    const key = `${st.proportionalSize}|${st.proportionalFalloff}`;
+    if (s.objProp?.key === key) return s.objProp.weights;
+    const weights = objectProportionalWeights({
+      nodes: s.propNodes ?? [],
+      selected: s.propSelected ?? new Set(),
+      radius: st.proportionalSize,
+      falloff: st.proportionalFalloff,
+    });
+    s.objProp = { key, weights };
+    return weights;
+  }
+
   private hudExtras(s: ModalSession, proportional: boolean): string[] {
     const st = useEditorStore.getState().studio3d;
     const out: string[] = [];
@@ -1068,7 +1126,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
   /** Wheel / PageUp / PageDown: grow or shrink the proportional radius. */
   private adjustProportionalSize(s: ModalSession, grow: boolean): void {
     const st = useEditorStore.getState();
-    if (!st.studio3d.proportional || !s.edit || s.scalar || s.slide) return;
+    if (!st.studio3d.proportional || !(s.edit || s.objects) || s.scalar || s.slide) return;
     st.patchStudio3D({ proportionalSize: stepProportionalSize(st.studio3d.proportionalSize, grow) });
     this.update();
   }
@@ -1084,6 +1142,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
 
   private applyToObjects(objects: ObjectTarget[], op: ResolvedModalOp, pivot: THREE.Vector3): void {
     const ppu = this.ppu();
+    const matrixFor = (op: ResolvedModalOp): THREE.Matrix4 => {
     const opMatrix = new THREE.Matrix4();
     if (op.kind === "grab") {
       opMatrix.makeTranslation(op.translation[0], op.translation[1], op.translation[2]);
@@ -1109,8 +1168,32 @@ export class ModalOperatorController implements ModalBridgeHandlers {
         .multiply(new THREE.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z));
     }
 
+    return opMatrix;
+    };
+    const fullMatrix = matrixFor(op);
+
     for (const t of objects) {
-      const newWorld = opMatrix.clone().multiply(t.baseWorld);
+      const w = t.weight ?? 1;
+      if (w <= 0) {
+        if (t.touched) {
+          // Dropped out of the radius: back to the exact starting transform.
+          t.node.transform.position = [...t.baseTransform.position];
+          t.node.transform.rotation = [...t.baseTransform.rotation];
+          t.node.transform.scale = [...t.baseTransform.scale];
+          const par = t.obj.parent;
+          if (par) par.updateMatrixWorld(true);
+          (par ? par.matrixWorld.clone().invert().multiply(t.baseWorld) : t.baseWorld.clone()).decompose(
+            t.obj.position,
+            t.obj.quaternion,
+            t.obj.scale
+          );
+          t.obj.updateMatrixWorld(true);
+          t.touched = false;
+        }
+        continue;
+      }
+      if (t.weight !== undefined) t.touched = true;
+      const newWorld = (w < 1 ? matrixFor(weightedOp(op, w)) : fullMatrix).clone().multiply(t.baseWorld);
       const parent = t.obj.parent;
       if (parent) parent.updateMatrixWorld(true);
       const local = parent
@@ -1205,7 +1288,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       this.update();
       return;
     }
-    if (e.code === "KeyO" && !e.ctrlKey && !e.metaKey && !e.shiftKey && s.edit && !s.scalar && !s.slide) {
+    if (e.code === "KeyO" && !e.ctrlKey && !e.metaKey && !e.shiftKey && (s.edit || s.objects) && !s.scalar && !s.slide) {
       if (e.altKey) st.patchStudio3D({ proportionalConnected: !st.studio3d.proportionalConnected });
       else if (!e.repeat) st.patchStudio3D({ proportional: !st.studio3d.proportional });
       this.update();

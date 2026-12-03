@@ -197,7 +197,7 @@ function EditAssistRow() {
       <button
         type="button"
         className={`m3d-vh-icon${studio3d.proportional ? " active" : ""}`}
-        title="Proportional Editing (O): G / R / S also move nearby vertices. Wheel or PageUp/PageDown resizes."
+        title="Proportional Editing (O): G / R / S also move nearby vertices (Edit Mode) or objects (Object Mode). Wheel or PageUp/PageDown resizes."
         aria-label="Proportional Editing"
         aria-pressed={studio3d.proportional}
         data-testid="m3d-proportional-toggle"
