@@ -631,6 +631,22 @@
   z-index: 6;
 }
 
+.m3d-circle-brush {
+  position: absolute;
+  box-sizing: border-box;
+  /* The brush is a circle by nature; it is an indicator, not UI chrome. */
+  border: 1px solid var(--text-primary);
+  border-radius: 50%;
+  background: var(--accent-soft);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.m3d-vh-chip-local {
+  color: var(--text-primary);
+  background: var(--accent-soft);
+}
+
 .m3d-box-select {
   position: absolute;
   border: 1px dashed var(--text-primary);

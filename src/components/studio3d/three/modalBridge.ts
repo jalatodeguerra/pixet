@@ -26,6 +26,8 @@ export type ModalRequestKind =
 export interface ModalBridgeHandlers {
   startModal(kind: ModalRequestKind): string | null;
   startBoxSelect(): string | null;
+  /** C: brush-style circle select in Edit Mode. */
+  startCircleSelect(): string | null;
   /** True while a modal operator or box select owns the keyboard and pointer. */
   isActive(): boolean;
 }
@@ -50,6 +52,11 @@ export function requestBoxSelect(): string | null {
   return handlers.startBoxSelect();
 }
 
+export function requestCircleSelect(): string | null {
+  if (!handlers) return "Open the 3D viewport to use circle select";
+  return handlers.startCircleSelect();
+}
+
 export function isModalActive(): boolean {
   return handlers?.isActive() ?? false;
 }
@@ -58,6 +65,8 @@ export function isModalActive(): boolean {
 export interface EditBridgeHandlers {
   /** L: select everything linked to the element under the cursor; null on success, else a reason. */
   selectLinkedAtCursor(): string | null;
+  /** Frames the selected objects (or the whole scene) in the camera. */
+  frameSelection(): void;
 }
 
 let editHandlers: EditBridgeHandlers | null = null;
@@ -67,6 +76,13 @@ export function registerEditBridge(next: EditBridgeHandlers): () => void {
   return () => {
     if (editHandlers === next) editHandlers = null;
   };
+}
+
+/** Frames the selection in the viewport; false when no 3D viewport is mounted. */
+export function requestFrameSelection(): boolean {
+  if (!editHandlers) return false;
+  editHandlers.frameSelection();
+  return true;
 }
 
 export function requestSelectLinkedAtCursor(): string | null {

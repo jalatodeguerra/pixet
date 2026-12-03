@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, CircleDot, Eye, EyeOff, Magnet } from "lucide-react";
+import { Check, ChevronDown, CircleDot, Eye, EyeOff, Magnet, ScanLine } from "lucide-react";
 import {
   enterEditMode,
   exitEditMode,
@@ -13,6 +13,7 @@ import {
   VIEW_MENU_ENTRIES,
   gizmoAxisPoints,
   gizmoViewPreset,
+  projectionTogglePatch,
   shadingButtonLabel,
   type GizmoAxis,
 } from "../../engine/model3d/studio3dViewOptions";
@@ -465,6 +466,11 @@ export function ViewportHeader({
         <span className="m3d-vh-stats" data-testid="m3d-selection-count" title={`${selectionLabel}${meshStats ? ` — ${meshStatsTitle}` : ""}`}>
           · {counts}{meshStatsText}
         </span>
+        {studio3d.localViewNodeIds && (
+          <span className="m3d-vh-chip m3d-vh-chip-local" data-testid="m3d-local-view-chip" title="Local View: only the selected objects are shown (press / to restore)">
+            <span>Local View</span>
+          </span>
+        )}
         {vKeyHeld && (
           <span className="m3d-vh-chip">
             <Magnet size={11} />
@@ -505,6 +511,18 @@ export function ViewportHeader({
                 )}
                 <div className="m3d-vh-menu-sep" />
                 <MenuItem
+                  label="Cavity"
+                  hint="solid edge highlights"
+                  checked={studio3d.cavity}
+                  onClick={() => patchStudio3D({ cavity: !studio3d.cavity })}
+                />
+                <MenuItem
+                  label="X-Ray"
+                  hint="Alt+Z"
+                  checked={studio3d.xray}
+                  onClick={() => patchStudio3D({ xray: !studio3d.xray })}
+                />
+                <MenuItem
                   label="Face Orientation"
                   hint="blue front, red back"
                   checked={studio3d.faceOrientation}
@@ -522,6 +540,17 @@ export function ViewportHeader({
             onClick={() => patchStudio3D({ cullBackfacesInView: !studio3d.cullBackfacesInView })}
           >
             {studio3d.cullBackfacesInView ? <EyeOff size={13} /> : <Eye size={13} />}
+          </button>
+          <button
+            type="button"
+            className={`m3d-vh-icon${studio3d.xray ? " active" : ""}`}
+            title="X-Ray (Alt+Z): see through meshes and select back-side elements"
+            aria-label="X-Ray"
+            aria-pressed={studio3d.xray}
+            data-testid="m3d-xray-toggle"
+            onClick={() => patchStudio3D({ xray: !studio3d.xray })}
+          >
+            <ScanLine size={13} />
           </button>
           <span className="m3d-vh-sep" />
           <HeaderMenu label="Views" title="Camera views" align="right" testId="m3d-views-menu">
@@ -560,15 +589,9 @@ export function ViewportHeader({
           <button
             type="button"
             className="m3d-vh-btn"
-            title="Toggle Perspective / Orthographic Camera"
+            title="Toggle Perspective / Orthographic Camera (Numpad 5)"
             data-testid="m3d-persp-toggle"
-            onClick={() =>
-              patchStudio3D(
-                isOrthoMode
-                  ? { gridMode: "perspective", perspective: 0.35 }
-                  : { gridMode: "isometric", perspective: 0 }
-              )
-            }
+            onClick={() => patchStudio3D(projectionTogglePatch(isOrthoMode))}
           >
             {isOrthoMode ? "Ortho" : "Persp"}
           </button>

@@ -7,8 +7,11 @@ import { LastOperationPanel } from "../LastOperationPanel";
 import { ViewportPopupMenu } from "../ViewportPopupMenu";
 import { trackViewportPointer, useViewportPopup } from "../viewportPopups";
 import { collectUniqueEdges, edgeKey, type ScreenRect } from "../../../engine/model3d/boxSelect";
+import type { ScreenCircle } from "../../../engine/model3d/circleSelect";
+import { localViewHiddenIds } from "../../../engine/model3d/objectOps";
 import {
   EDGE_PICK_RADIUS_PX,
+  FACE_DOT_PICK_RADIUS_PX,
   VERTEX_PICK_RADIUS_PX,
   isDepthVisible,
   pickNearestSegment,
@@ -694,11 +697,13 @@ export function ThreeViewport() {
   // Modal operator hint line and box-select rectangle (DOM overlays)
   const [modalHud, setModalHud] = useState<string | null>(null);
   const [boxRect, setBoxRect] = useState<ScreenRect | null>(null);
+  const [circleBrush, setCircleBrush] = useState<ScreenCircle | null>(null);
   const modalControllerRef = useRef<ModalOperatorController | null>(null);
   const lastPointerRef = useRef<[number, number] | null>(null);
   /** Where a plain right-click went down in the Model sub-mode (context menu on release). */
   const rmbDownRef = useRef<[number, number] | null>(null);
   const selectLinkedRef = useRef<() => string | null>(() => null);
+  const lastPresetSerialRef = useRef(0);
 
   // Three.js scene objects owned by this component
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -1414,6 +1419,7 @@ export function ThreeViewport() {
         requestRenderRef.current();
       },
       setBoxRect,
+      setCircleBrush,
     });
     modalControllerRef.current = controller;
     const unregister = registerModalBridge(controller);
@@ -1426,8 +1432,12 @@ export function ThreeViewport() {
 
   // L (select linked under the cursor) needs the camera + raycaster, so it goes through the bridge too.
   useEffect(
-    () => registerEditBridge({ selectLinkedAtCursor: () => selectLinkedRef.current() }),
-    []
+    () =>
+      registerEditBridge({
+        selectLinkedAtCursor: () => selectLinkedRef.current(),
+        frameSelection: frameSelectionOrScene,
+      }),
+    [frameSelectionOrScene]
   );
 
   // Adjust OrbitControls mouse button bindings so Paint/Tile left-drag doesn't rotate camera (Alt+Left, Middle, Right still work)
@@ -1478,7 +1488,11 @@ export function ThreeViewport() {
   // Sync camera presets (Front, Side, 3/4, Iso 2:1, Top) when yawDeg/pitchDeg change externally
   useEffect(() => {
     const presetKey = `${Math.round(studio3d.yawDeg)}:${Math.round(studio3d.pitchDeg)}`;
-    if (lastAppliedCameraPresetRef.current === presetKey) return;
+    // A new preset request (header Views, gizmo, numpad) re-applies even when the stored angles
+    // match the last preset, e.g. Numpad 1 again after orbiting away from the front view.
+    const forced = lastPresetSerialRef.current !== studio3d.cameraPresetSerial;
+    lastPresetSerialRef.current = studio3d.cameraPresetSerial;
+    if (!forced && lastAppliedCameraPresetRef.current === presetKey) return;
     lastAppliedCameraPresetRef.current = presetKey;
 
     const cam = activeCameraRef.current;
@@ -1507,7 +1521,7 @@ export function ThreeViewport() {
     orbit.update();
     cameraSyncLockRef.current = false;
     bumpViewport();
-  }, [studio3d.yawDeg, studio3d.pitchDeg, syncOrthoFrustum]);
+  }, [studio3d.yawDeg, studio3d.pitchDeg, studio3d.cameraPresetSerial, syncOrthoFrustum]);
 
   // Sync studio lighting & floor grid
   useEffect(() => {
@@ -1580,6 +1594,7 @@ export function ThreeViewport() {
       materials: engine.materials,
       shadingMode: effectiveShading,
       cullBackfacesInView: studio3d.cullBackfacesInView,
+      xray: studio3d.xray,
       faceOrientation: studio3d.faceOrientation,
       layers,
       currentFrame,
@@ -1618,6 +1633,11 @@ export function ThreeViewport() {
         ? engine.clips.find((c) => c.id === engine.activeClipId)
         : undefined) ?? engine.clips[0];
 
+    // Local View (/): hide every object but the isolated ones; ids that no longer exist end it.
+    const localViewIds = (studio3d.localViewNodeIds ?? []).filter((id) => engine.getNode(id));
+    const localViewHidden =
+      localViewIds.length > 0 ? localViewHiddenIds(engine.nodes, localViewIds) : undefined;
+
     let evaluatedPoses: ReadonlyMap<string, EvaluatedNodePose> | undefined;
     if (
       activeClip &&
@@ -1641,6 +1661,8 @@ export function ThreeViewport() {
       activeTileset: pixelEngine.tileset,
       // Paint/UV/etc. address base faces: pick the base mesh behind modifier-evaluated geometry.
       pickBaseMesh: studio3d.subMode !== "model",
+      hiddenNodeIds: localViewHidden,
+      cavity: studio3d.cavity && effectiveShading === "solid",
     });
 
     scene.add(synced.rootGroup);
@@ -1776,6 +1798,9 @@ export function ThreeViewport() {
     studio3d.shadingMode,
     studio3d.wireframeOverlay,
     studio3d.cullBackfacesInView,
+    studio3d.xray,
+    studio3d.cavity,
+    studio3d.localViewNodeIds,
     studio3d.faceOrientation,
     studio3d.gizmoMode,
     studio3d.snapPx,
@@ -1812,6 +1837,7 @@ export function ThreeViewport() {
         materials: pixelEngine.model3d.materials,
         shadingMode: st.studio3d.shadingMode,
         cullBackfacesInView: st.studio3d.cullBackfacesInView,
+        xray: st.studio3d.xray,
         layers: st.layers,
         currentFrame: st.currentFrame,
         canvasWidth: st.canvasWidth,
@@ -1832,6 +1858,7 @@ export function ThreeViewport() {
       materials: pixelEngine.model3d.materials,
       shadingMode: st.studio3d.shadingMode,
       cullBackfacesInView: st.studio3d.cullBackfacesInView,
+      xray: st.studio3d.xray,
       layers: st.layers,
       currentFrame: st.currentFrame,
       canvasWidth: st.canvasWidth,
@@ -2144,8 +2171,42 @@ export function ThreeViewport() {
     const cy = clientY - rect.top;
     const vis = visibleMesh(node);
 
+    // X-Ray: selection reaches through the mesh, so occlusion tests are skipped.
+    const xray = useEditorStore.getState().studio3d.xray;
+    const project = (v: THREE.Vector3): MaybeScreenPoint => {
+      const p = v.clone().project(cam);
+      if (p.z < -1 || p.z > 1) return null;
+      return {
+        x: ((p.x + 1) / 2) * rect.width,
+        y: ((1 - p.y) / 2) * rect.height,
+        depth: p.z,
+      };
+    };
+
     if (granularity === "face") {
-      const hit = hits[0];
+      if (xray) {
+        // Face dots: the nearest face center within reach wins, front or back.
+        const { vertices: faceVerts } = collectSelectedSubObjectPositions(node, obj, ppu);
+        const projectedVerts = faceVerts.map(project);
+        const centers: MaybeScreenPoint[] = vis.faces.map((f) => {
+          let x = 0;
+          let y = 0;
+          let depth = 0;
+          for (const vi of f.verts) {
+            const p = projectedVerts[vi];
+            if (!p) return null;
+            x += p.x;
+            y += p.y;
+            depth += p.depth;
+          }
+          const n = f.verts.length || 1;
+          return { x: x / n, y: y / n, depth: depth / n };
+        });
+        const idx = pickNearestVertex(centers, cx, cy, FACE_DOT_PICK_RADIUS_PX);
+        if (idx >= 0) return { kind: "face", id: vis.faces[idx].id };
+      }
+      const hit = hits.find((h) => (h.object.userData as MeshLookupUserData | undefined)?.nodeId === node.id) ?? hits[0];
+      if (!xray && hit !== hits[0]) return null;
       const ud = hit?.object.userData as MeshLookupUserData | undefined;
       const usable =
         hit &&
@@ -2162,15 +2223,7 @@ export function ThreeViewport() {
     }
 
     const { vertices } = collectSelectedSubObjectPositions(node, obj, ppu);
-    const projected: MaybeScreenPoint[] = vertices.map((v) => {
-      const p = v.clone().project(cam);
-      if (p.z < -1 || p.z > 1) return null;
-      return {
-        x: ((p.x + 1) / 2) * rect.width,
-        y: ((1 - p.y) / 2) * rect.height,
-        depth: p.z,
-      };
-    });
+    const projected: MaybeScreenPoint[] = vertices.map(project);
 
     const rc = new THREE.Raycaster();
     const pickables = pickableMeshesRef.current;
@@ -2188,7 +2241,7 @@ export function ThreeViewport() {
         cx,
         cy,
         VERTEX_PICK_RADIUS_PX,
-        (i) => used.has(i) && worldPointVisible(vertices[i])
+        (i) => used.has(i) && (xray || worldPointVisible(vertices[i]))
       );
       return idx < 0 ? null : { kind: "vertex", v: idx };
     }
@@ -2202,6 +2255,7 @@ export function ThreeViewport() {
       EDGE_PICK_RADIUS_PX,
       (i) => {
         const [a, b] = edges[i];
+        if (xray) return true;
         const mid = vertices[a].clone().add(vertices[b]).multiplyScalar(0.5);
         return worldPointVisible(mid);
       }
@@ -2640,6 +2694,18 @@ export function ThreeViewport() {
         <div className="m3d-modal-hint" role="status" data-testid="m3d-modal-hint">
           {modalHud}
         </div>
+      )}
+      {circleBrush && (
+        <div
+          className="m3d-circle-brush"
+          data-testid="m3d-circle-brush"
+          style={{
+            left: circleBrush.x - circleBrush.r,
+            top: circleBrush.y - circleBrush.r,
+            width: circleBrush.r * 2,
+            height: circleBrush.r * 2,
+          }}
+        />
       )}
       {boxRect && (
         <div

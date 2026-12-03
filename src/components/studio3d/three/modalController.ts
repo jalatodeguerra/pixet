@@ -50,7 +50,15 @@ import {
   ringCutSegments,
   type EdgeRing,
 } from "../../../engine/model3d/loopCut";
-import { pointSegmentDistance } from "../../../engine/model3d/pickSubElements";
+import { isDepthVisible, pointSegmentDistance } from "../../../engine/model3d/pickSubElements";
+import {
+  CIRCLE_RADIUS_DEFAULT,
+  circleSelectEdges,
+  circleSelectFaces,
+  circleSelectVertices,
+  stepCircleRadius,
+  type ScreenCircle,
+} from "../../../engine/model3d/circleSelect";
 import { knifeCut, type KnifeResult, type KnifeSegment } from "../../../engine/model3d/knife";
 import {
   bevelEdges,
@@ -150,6 +158,8 @@ export interface ModalContext {
   /** Shows the snap target indicator at a world position, or hides it. */
   setSnapIndicator(world: Vec3 | null): void;
   setBoxRect(rect: ScreenRect | null): void;
+  /** Circle Select brush overlay (viewport pixels), or null to hide it. */
+  setCircleBrush(circle: ScreenCircle | null): void;
 }
 
 interface EditTarget {
@@ -298,6 +308,21 @@ interface BoxSession {
   ctrl: boolean;
 }
 
+interface CircleSession {
+  nodeId: string;
+  gran: Exclude<SelectionGranularity, "object">;
+  radius: number;
+  /** Brush center in viewport pixels; null until the pointer has moved over the viewport. */
+  pointer: Vec2 | null;
+  /** The button being held: add (LMB), subtract (Shift+LMB / MMB), or none. */
+  painting: "add" | "subtract" | null;
+  projected: ProjectedPoint[];
+  edges: Array<[number, number]>;
+  faces: Array<{ id: string; verts: number[] }>;
+}
+
+const HUD_CIRCLE =
+  "Circle Select — drag to add, Shift+drag or middle-drag to subtract, wheel / PageUp / PageDown = radius, Esc / right-click / Enter exits";
 const HUD_BOX = "Box Select — drag a rectangle (Shift adds, Ctrl subtracts), Esc/right-click cancel";
 const MIN_BOX_PX = 3;
 
@@ -333,6 +358,7 @@ function toVec3(v: THREE.Vector3): Vec3 {
 export class ModalOperatorController implements ModalBridgeHandlers {
   private session: ModalSession | null = null;
   private box: BoxSession | null = null;
+  private circle: CircleSession | null = null;
   private lc: LoopCutSession | null = null;
   private knife: KnifeSession | null = null;
   private lastClient: Vec2 | null = null;
@@ -341,7 +367,13 @@ export class ModalOperatorController implements ModalBridgeHandlers {
   constructor(private readonly ctx: ModalContext) {}
 
   isActive(): boolean {
-    return this.session !== null || this.box !== null || this.lc !== null || this.knife !== null;
+    return (
+      this.session !== null ||
+      this.box !== null ||
+      this.circle !== null ||
+      this.lc !== null ||
+      this.knife !== null
+    );
   }
 
   trackPointer(clientX: number, clientY: number): void {
@@ -351,6 +383,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
   dispose(): void {
     if (this.session) this.cancelSession();
     if (this.box) this.endBox();
+    if (this.circle) this.endCircle();
     if (this.lc) this.cancelLoopCut();
     if (this.knife) this.cancelKnife();
   }
@@ -2829,11 +2862,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     }
     const { node } = target;
     if (!node.mesh) return;
-    const { vertices } = collectSelectedSubObjectPositions(node, target.obj, this.ppu());
-    const vis = visibleMesh(node);
-    const usedVerts = vis !== node.mesh ? visibleVertexSet(node.mesh, vis) : null;
-    // Vertices only used by hidden faces cannot be box-selected.
-    const projected = vertices.map((v, i) => (!usedVerts || usedVerts.has(i) ? this.project(v) : null));
+    const { projected, vis } = this.elementProjection(node, target.obj);
     let count = 0;
     if (gran === "vertex") {
       const hits = selectVerticesInRect(projected, rect);
@@ -2855,5 +2884,196 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     }
     useEditorStore.getState().bumpModel3DVersion();
     useEditorStore.getState().setStatusMessage(`Box ${mode === "subtract" ? "deselected" : "selected"} ${count} ${gran}(s)`);
+  }
+
+  // -------------------------------------------------------------------------
+  // Selection projection shared by box and circle select
+  // -------------------------------------------------------------------------
+
+  /**
+   * Screen points of the active mesh's vertices for rectangle / brush hit tests. Vertices only
+   * used by hidden faces are dropped. Without X-Ray, vertices behind another surface are dropped
+   * too (a raycast per vertex, so only the front of a solid can be selected).
+   */
+  private elementProjection(
+    node: ModelNode,
+    obj: THREE.Object3D
+  ): { projected: ProjectedPoint[]; vis: PolyMeshData } {
+    const mesh = node.mesh as PolyMeshData;
+    const { vertices } = collectSelectedSubObjectPositions(node, obj, this.ppu());
+    const vis = visibleMesh(node);
+    const usedVerts = vis !== mesh ? visibleVertexSet(mesh, vis) : null;
+    const xray = useEditorStore.getState().studio3d.xray;
+    const cam = this.ctx.getCamera();
+    const pickables = this.ctx.getPickables();
+    const rc = new THREE.Raycaster();
+    const visibleToCamera = (w: THREE.Vector3): boolean => {
+      if (xray || !cam || pickables.length === 0) return true;
+      const n = w.clone().project(cam);
+      rc.setFromCamera(new THREE.Vector2(n.x, n.y), cam);
+      const first = rc.intersectObjects(pickables, false)[0];
+      return isDepthVisible(rc.ray.origin.distanceTo(w), first ? first.distance : null);
+    };
+    const projected = vertices.map((v, i) =>
+      (!usedVerts || usedVerts.has(i)) && visibleToCamera(v) ? this.project(v) : null
+    );
+    return { projected, vis };
+  }
+
+  // -------------------------------------------------------------------------
+  // Circle select
+  // -------------------------------------------------------------------------
+
+  startCircleSelect(): string | null {
+    if (this.isActive()) return null;
+    const st = useEditorStore.getState();
+    if (st.workspaceMode !== "studio3d" || st.studio3d.subMode !== "model") {
+      return "Circle select is available in the Model sub-mode";
+    }
+    if (!this.ctx.getCamera() || !this.ctx.getHost()) return "3D viewport is not ready";
+    const engine = pixelEngine.model3d;
+    const gran = engine.selectionGranularity;
+    if (gran === "object") return "Circle select works in Edit Mode — press Tab first";
+    const target = this.activeEditableMesh();
+    if (target.error !== null) return target.error;
+    const { projected, vis } = this.elementProjection(target.node, target.obj);
+    const rect = this.hostRect();
+    const c = this.lastClient;
+    this.circle = {
+      nodeId: target.node.id,
+      gran,
+      radius: this.circleRadius,
+      pointer: rect && c ? [c[0] - rect.left, c[1] - rect.top] : null,
+      painting: null,
+      projected,
+      edges: collectUniqueEdges(vis),
+      faces: vis.faces.map((f) => ({ id: f.id, verts: f.verts })),
+    };
+    this.lockInput();
+    window.addEventListener("keydown", this.onCircleKeyDown, true);
+    window.addEventListener("pointerdown", this.onCirclePointerDown, true);
+    window.addEventListener("pointermove", this.onCirclePointerMove, true);
+    window.addEventListener("pointerup", this.onCirclePointerUp, true);
+    window.addEventListener("wheel", this.onCircleWheel, { capture: true, passive: false });
+    window.addEventListener("contextmenu", this.onContextMenu, true);
+    this.ctx.setHud(HUD_CIRCLE);
+    this.showCircle();
+    return null;
+  }
+
+  /** Radius survives between sessions (like Blender's brush size). */
+  private circleRadius = CIRCLE_RADIUS_DEFAULT;
+
+  private showCircle(): void {
+    const k = this.circle;
+    if (!k) return;
+    this.ctx.setCircleBrush(k.pointer ? { x: k.pointer[0], y: k.pointer[1], r: k.radius } : null);
+  }
+
+  private endCircle(): void {
+    this.circle = null;
+    window.removeEventListener("keydown", this.onCircleKeyDown, true);
+    window.removeEventListener("pointerdown", this.onCirclePointerDown, true);
+    window.removeEventListener("pointermove", this.onCirclePointerMove, true);
+    window.removeEventListener("pointerup", this.onCirclePointerUp, true);
+    window.removeEventListener("wheel", this.onCircleWheel, true);
+    window.setTimeout(() => window.removeEventListener("contextmenu", this.onContextMenu, true), 300);
+    this.unlockInput();
+    this.ctx.setCircleBrush(null);
+    this.ctx.setHud(null);
+    useEditorStore.getState().bumpModel3DVersion();
+    this.ctx.requestRender();
+  }
+
+  private stepCircle(direction: 1 | -1): void {
+    const k = this.circle;
+    if (!k) return;
+    k.radius = stepCircleRadius(k.radius, direction);
+    this.circleRadius = k.radius;
+    this.showCircle();
+  }
+
+  private readonly onCircleKeyDown = (e: KeyboardEvent) => {
+    const k = this.circle;
+    if (!k) return;
+    if (/^F\d+$/.test(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (e.key === "Escape" || e.key === "Enter") this.endCircle();
+    else if (e.key === "PageUp") this.stepCircle(1);
+    else if (e.key === "PageDown") this.stepCircle(-1);
+  };
+
+  private readonly onCircleWheel = (e: WheelEvent) => {
+    if (!this.circle) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    this.stepCircle(e.deltaY < 0 ? 1 : -1);
+  };
+
+  private readonly onCirclePointerDown = (e: PointerEvent) => {
+    const k = this.circle;
+    if (!k) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (e.button === 2) {
+      this.endCircle();
+      return;
+    }
+    const rect = this.hostRect();
+    if (!rect || (e.button !== 0 && e.button !== 1)) return;
+    k.pointer = [e.clientX - rect.left, e.clientY - rect.top];
+    k.painting = e.button === 1 || e.shiftKey ? "subtract" : "add";
+    this.showCircle();
+    this.paintCircle();
+  };
+
+  private readonly onCirclePointerMove = (e: PointerEvent) => {
+    const k = this.circle;
+    if (!k) return;
+    const rect = this.hostRect();
+    if (!rect) return;
+    this.lastClient = [e.clientX, e.clientY];
+    k.pointer = [e.clientX - rect.left, e.clientY - rect.top];
+    this.showCircle();
+    if (k.painting) this.paintCircle();
+  };
+
+  private readonly onCirclePointerUp = (e: PointerEvent) => {
+    const k = this.circle;
+    if (!k) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (e.button === 0 || e.button === 1) k.painting = null;
+  };
+
+  /** Adds or subtracts every element under the brush. */
+  private paintCircle(): void {
+    const k = this.circle;
+    if (!k || !k.painting || !k.pointer) return;
+    const engine = pixelEngine.model3d;
+    const c: ScreenCircle = { x: k.pointer[0], y: k.pointer[1], r: k.radius };
+    const mode = k.painting;
+    if (k.gran === "vertex") {
+      const hits = circleSelectVertices(k.projected, c);
+      engine.selectedVertices[k.nodeId] = combineSelection(engine.selectedVertices[k.nodeId] ?? [], hits, mode);
+    } else if (k.gran === "edge") {
+      const hits = circleSelectEdges(k.projected, k.edges, c);
+      engine.selectedEdges[k.nodeId] = combineSelection(
+        engine.selectedEdges[k.nodeId] ?? [],
+        hits,
+        mode,
+        (ed) => `${Math.min(ed[0], ed[1])}:${Math.max(ed[0], ed[1])}`
+      );
+    } else {
+      const hits = circleSelectFaces(k.projected, k.faces, c);
+      engine.selectedFaces[k.nodeId] = combineSelection(engine.selectedFaces[k.nodeId] ?? [], hits, mode);
+    }
+    this.ctx.rebuildOverlay();
+    this.ctx.requestRender();
   }
 }

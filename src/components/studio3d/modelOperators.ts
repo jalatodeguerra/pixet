@@ -1,5 +1,9 @@
 import {
+  applyTransformSelected,
   deleteMeshElementsAs,
+  selectBoundaryLoopAction,
+  selectNonManifoldAction,
+  setOriginSelected,
   deselectAllElements,
   dissolveSelectedElements,
   flipNormalsSelected,
@@ -41,14 +45,22 @@ import {
   type StarterTemplateKind,
 } from "../../engine/model3d/primitives";
 import { falloffLabel } from "../../engine/model3d/proportional";
+import {
+  isOrthographicView,
+  numpadViewAction,
+  projectionTogglePatch,
+} from "../../engine/model3d/studio3dViewOptions";
 import { snapTargetLabel } from "../../engine/model3d/snapTargets";
 import { useEditorStore } from "../../store/editorStore";
 import {
   requestBoxSelect,
+  requestCircleSelect,
+  requestFrameSelection,
   requestModal,
   requestSelectLinkedAtCursor,
   type ModalRequestKind,
 } from "./three/modalBridge";
+import { applyStudio3DCameraPreset } from "./studio3dActions";
 import { openViewportPopupAtMouse } from "./viewportPopups";
 
 /**
@@ -117,6 +129,77 @@ export function startLinkedAtCursor(): void {
 export function startBoxSelect(): void {
   const reason = requestBoxSelect();
   if (reason) say(reason);
+}
+
+/** C: circle select brush (Edit Mode). */
+export function startCircleSelect(): void {
+  const reason = requestCircleSelect();
+  if (reason) say(reason);
+}
+
+/** Alt+Z: X-Ray on / off. Meshes turn semi-transparent and Edit Mode selection reaches back-side elements. */
+export function toggleXRay(): void {
+  const st = useEditorStore.getState();
+  const next = !st.studio3d.xray;
+  st.patchStudio3D({ xray: next });
+  say(next ? "X-Ray on — selection reaches through the mesh" : "X-Ray off");
+}
+
+/** Solid shading cavity / ridge highlights on / off. */
+export function toggleCavity(): void {
+  const st = useEditorStore.getState();
+  const next = !st.studio3d.cavity;
+  st.patchStudio3D({ cavity: next });
+  say(next ? "Cavity shading on" : "Cavity shading off");
+}
+
+/** Numpad 5: Perspective <-> Orthographic (same as the header's Persp button). */
+export function toggleProjection(): void {
+  const st = useEditorStore.getState();
+  const ortho = isOrthographicView(st.studio3d.gridMode, st.studio3d.perspective);
+  st.patchStudio3D(projectionTogglePatch(ortho));
+  say(ortho ? "Perspective view" : "Orthographic view");
+}
+
+/** /: isolate the selected objects (view-only, not saved, not undoable); again restores everything. */
+export function toggleLocalView(): void {
+  const st = useEditorStore.getState();
+  if (st.studio3d.localViewNodeIds) {
+    st.patchStudio3D({ localViewNodeIds: null });
+    say("Local View off");
+    requestFrameSelection();
+    return;
+  }
+  const ids = [...pixelEngine.model3d.selectedNodeIds];
+  if (ids.length === 0) {
+    say("Select an object to isolate in Local View");
+    return;
+  }
+  st.patchStudio3D({ localViewNodeIds: ids });
+  say(`Local View — ${ids.length} object(s) · press / to restore`);
+  requestFrameSelection();
+}
+
+/** Numpad view keys: Front / Right / Top (Ctrl: Back / Left / Bottom), 5 projection, / Local View. */
+export function runNumpadView(code: string, ctrl: boolean): boolean {
+  const action = numpadViewAction(code, ctrl);
+  if (!action) return false;
+  if (action.kind === "view") {
+    applyStudio3DCameraPreset(action.preset);
+    say(`${action.label} view`);
+  } else if (action.kind === "projection") toggleProjection();
+  else toggleLocalView();
+  return true;
+}
+
+/** Ctrl+A (Object Mode): the Apply menu at the mouse. */
+export function openApplyMenu(): void {
+  openViewportPopupAtMouse("apply");
+}
+
+/** Object > Set Origin: the menu at the mouse. */
+export function openOriginMenu(): void {
+  openViewportPopupAtMouse("origin");
 }
 
 /**
@@ -278,6 +361,28 @@ export const MODEL_OPERATORS: ModelOperator[] = [
   { id: "selectAll", title: "Select All", category: "Model", shortcut: "A", run: selectAllElements },
   { id: "deselectAll", title: "Deselect All", category: "Model", shortcut: "Alt+A", run: deselectAllElements },
   { id: "invert", title: "Invert Selection", category: "Model", shortcut: "Ctrl+I", run: invertElementSelection },
+  { id: "applyMenu", title: "Apply…", category: "Object Mode", shortcut: "Ctrl+A", keywords: ["transform", "bake", "freeze", "location", "rotation", "scale"], run: openApplyMenu },
+  { id: "applyLocation", title: "Apply Location", category: "Object Mode", shortcut: "", keywords: ["transform", "bake", "freeze", "position"], run: () => applyTransformSelected("location") },
+  { id: "applyRotation", title: "Apply Rotation", category: "Object Mode", shortcut: "", keywords: ["transform", "bake", "freeze"], run: () => applyTransformSelected("rotation") },
+  { id: "applyScale", title: "Apply Scale", category: "Object Mode", shortcut: "", keywords: ["transform", "bake", "freeze", "size"], run: () => applyTransformSelected("scale") },
+  { id: "applyAll", title: "Apply All Transforms", category: "Object Mode", shortcut: "", keywords: ["transform", "bake", "freeze", "location", "rotation", "scale"], run: () => applyTransformSelected("all") },
+  { id: "originMenu", title: "Set Origin…", category: "Object Mode", shortcut: "", keywords: ["pivot", "origin", "center", "bottom", "geometry"], run: openOriginMenu },
+  { id: "originGeometry", title: "Origin to Geometry", category: "Object Mode", shortcut: "", keywords: ["set origin", "pivot", "center", "bounding box"], run: () => setOriginSelected("geometry") },
+  { id: "originBottom", title: "Origin to Bottom Center", category: "Object Mode", shortcut: "", keywords: ["set origin", "pivot", "feet", "floor", "godot"], run: () => setOriginSelected("bottom") },
+  { id: "geometryToOrigin", title: "Geometry to Origin", category: "Object Mode", shortcut: "", keywords: ["set origin", "pivot", "center", "move mesh"], run: () => setOriginSelected("geometryToOrigin") },
+  { id: "circleSelect", title: "Circle Select", category: "Edit Mode", shortcut: "C", keywords: ["brush", "paint selection", "lasso"], run: startCircleSelect },
+  { id: "selectBoundaryLoop", title: "Select Boundary Loop", category: "Edit Mode", shortcut: "", keywords: ["outline", "border", "hole", "open edges", "region"], run: selectBoundaryLoopAction },
+  { id: "selectNonManifold", title: "Select Non-Manifold", category: "Edit Mode", shortcut: "", keywords: ["holes", "open edges", "loose", "wire", "cleanup", "watertight", "export"], run: selectNonManifoldAction },
+  { id: "xray", title: "Toggle X-Ray", category: "Model", shortcut: "Alt+Z", keywords: ["see through", "transparent", "wireframe", "back faces", "occluded"], run: toggleXRay },
+  { id: "cavity", title: "Toggle Cavity Shading", category: "Model", shortcut: "", keywords: ["ridge", "crease", "edge highlight", "solid", "shading"], run: toggleCavity },
+  { id: "localView", title: "Toggle Local View", category: "Model", shortcut: "/", keywords: ["isolate", "solo", "hide others", "numpad"], run: toggleLocalView },
+  { id: "projection", title: "Toggle Perspective / Orthographic", category: "Model", shortcut: "Numpad 5", keywords: ["camera", "persp", "ortho", "view"], run: toggleProjection },
+  { id: "viewFront", title: "View: Front", category: "Model", shortcut: "Numpad 1", keywords: ["camera", "numpad"], run: () => { runNumpadView("Numpad1", false); } },
+  { id: "viewBack", title: "View: Back", category: "Model", shortcut: "Ctrl+Numpad 1", keywords: ["camera", "numpad"], run: () => { runNumpadView("Numpad1", true); } },
+  { id: "viewRight", title: "View: Right", category: "Model", shortcut: "Numpad 3", keywords: ["camera", "numpad", "side"], run: () => { runNumpadView("Numpad3", false); } },
+  { id: "viewLeft", title: "View: Left", category: "Model", shortcut: "Ctrl+Numpad 3", keywords: ["camera", "numpad", "side"], run: () => { runNumpadView("Numpad3", true); } },
+  { id: "viewTop", title: "View: Top", category: "Model", shortcut: "Numpad 7", keywords: ["camera", "numpad", "plan"], run: () => { runNumpadView("Numpad7", false); } },
+  { id: "viewBottom", title: "View: Bottom", category: "Model", shortcut: "Ctrl+Numpad 7", keywords: ["camera", "numpad"], run: () => { runNumpadView("Numpad7", true); } },
 ];
 
 /** Operators that only make sense in one mode. */
@@ -286,9 +391,13 @@ const EDIT_ONLY = new Set([
   "hideUnselected", "reveal", "proportional", "proportionalConnected", "selectLinkedPick", "selectLinked", "grow", "shrink",
   "mergeCenter", "mergeFirst", "mergeLast", "mergeCollapse", "mergeByDistance", "deleteVertices", "deleteEdges", "deleteFaces", "deleteOnlyFaces",
   "dissolve", "dissolveVertices", "dissolveEdges", "dissolveFaces", "shrinkFatten", "extrudeMenu", "extrudeNormals", "extrudeIndividual",
-  "recalcNormals", "flipNormals",
+  "recalcNormals", "flipNormals", "circleSelect", "selectBoundaryLoop", "selectNonManifold",
 ]);
-const OBJECT_ONLY = new Set(["joinObjects", "duplicateObjects", "deleteObjects"]);
+const OBJECT_ONLY = new Set([
+  "joinObjects", "duplicateObjects", "deleteObjects",
+  "applyMenu", "applyLocation", "applyRotation", "applyScale", "applyAll",
+  "originMenu", "originGeometry", "originBottom", "geometryToOrigin",
+]);
 
 /** True while the Model sub-mode of the low-poly 3D Studio is showing. */
 export function inModelSubMode(): boolean {
