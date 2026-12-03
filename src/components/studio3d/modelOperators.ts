@@ -12,6 +12,9 @@ import {
   subdivideSelected,
   subdivideSmoothSelected,
   spinSelected,
+  trisToQuadsSelected,
+  triangulateSelected,
+  selectFacesBySidesAction,
   mergeSelectedAtCenter,
   revealHiddenElements,
   selectAllElements,
@@ -105,6 +108,10 @@ export const MODEL_OPERATORS: ModelOperator[] = [
   { id: "loopCut", title: "Loop Cut", category: "Edit Mode", shortcut: "Ctrl+R", keywords: ["edge ring", "cut", "knife"], run: () => startModelModal("loopcut") },
   { id: "subdivide", title: "Subdivide", category: "Edit Mode", shortcut: "", keywords: ["split", "faces", "edges"], run: subdivideSelected },
   { id: "subdivideSmooth", title: "Subdivide Smooth", category: "Edit Mode", shortcut: "", keywords: ["catmull", "clark", "round", "subsurf", "faces"], run: subdivideSmoothSelected },
+  { id: "trisToQuads", title: "Tris to Quads", category: "Edit Mode", shortcut: "Alt+J", keywords: ["join triangles", "quadify", "merge triangles", "quad"], run: trisToQuadsSelected },
+  { id: "triangulate", title: "Triangulate Faces", category: "Edit Mode", shortcut: "", keywords: ["triangles", "split quads", "tris"], run: triangulateSelected },
+  { id: "selectTriangles", title: "Select Triangles", category: "Edit Mode", shortcut: "", keywords: ["faces by sides", "tris", "select all by trait"], run: () => selectFacesBySidesAction(3) },
+  { id: "selectQuads", title: "Select Quads", category: "Edit Mode", shortcut: "", keywords: ["faces by sides", "select all by trait"], run: () => selectFacesBySidesAction(4) },
   { id: "knife", title: "Knife", category: "Edit Mode", shortcut: "K", keywords: ["cut", "slice", "split"], run: () => startModelModal("knife") },
   { id: "spin", title: "Spin", category: "Edit Mode", shortcut: "", keywords: ["lathe", "revolve", "rotate", "profile", "screw"], run: spinSelected },
   { id: "edgeSlide", title: "Edge Slide", category: "Edit Mode", shortcut: "G G", keywords: ["slide", "loop", "move along"], run: () => startModelModal("slide") },
@@ -141,7 +148,7 @@ export const MODEL_OPERATORS: ModelOperator[] = [
 
 /** Operators that only make sense in one mode. */
 const EDIT_ONLY = new Set([
-  "extrude", "inset", "bevel", "loopCut", "subdivide", "subdivideSmooth", "knife", "spin", "edgeSlide", "vertexSlide", "merge", "delete", "fill", "separate", "hide",
+  "extrude", "inset", "bevel", "loopCut", "subdivide", "subdivideSmooth", "trisToQuads", "triangulate", "selectTriangles", "selectQuads", "knife", "spin", "edgeSlide", "vertexSlide", "merge", "delete", "fill", "separate", "hide",
   "hideUnselected", "reveal", "proportional", "proportionalConnected", "selectLinkedPick", "selectLinked", "grow", "shrink",
 ]);
 const OBJECT_ONLY = new Set(["joinObjects", "duplicateObjects"]);

@@ -128,3 +128,29 @@ test("modifier stats and export helpers", () => {
   node.modifiers = [sub, { ...createModifier("array"), count: 128 } as never, { ...createModifier("array"), count: 128 } as never];
   assert.equal(isEvaluationTruncated(node, "viewport"), true);
 });
+
+test("Object Mode outline and wire overlay draw polygon edges, not the quad diagonal", () => {
+  const engine = new Model3DEngine();
+  engine.pixelsPerUnit = 16;
+  const plane = createPrimitiveNode("plane", { name: "Warped", sizePx: [8, 8, 8] });
+  plane.mesh!.vertices[2][1] = 4; // lifts one corner: the quad is non-planar
+  engine.addNode(plane);
+  engine.selectNodes([plane.id], plane.id);
+  const mk = (wire: boolean) => ({
+    wireframeOverlay: wire,
+    materialById: new Map(),
+    textureSizeByMaterialId: new Map(),
+    defaultTextureWidth: 32,
+    defaultTextureHeight: 32,
+  });
+  const outlineSegments = (wire: boolean): number => {
+    const res = syncModel3DScene(engine, mk(wire));
+    const obj = res.nodeObjectById.get(plane.id)!;
+    const lines = obj.children.filter((c) => c.userData.isOverlayHelper && c.type === "LineSegments") as unknown as Array<{ geometry: { getAttribute(n: string): { count: number } } }>;
+    assert.equal(lines.length, 1);
+    return lines[0].geometry.getAttribute("position").count / 2;
+  };
+  assert.equal(outlineSegments(false), 4, "selected outline: 4 border edges");
+  engine.clearSelection();
+  assert.equal(outlineSegments(true), 4, "wire overlay: 4 border edges");
+});
