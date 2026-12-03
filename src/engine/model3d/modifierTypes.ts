@@ -18,6 +18,8 @@ export interface MirrorModifier extends ModifierBase {
   axes: { x: boolean; y: boolean; z: boolean };
   mergeSeam: boolean;
   mergeThresholdPx: number;
+  /** Edit Mode transforms keep vertices on (or crossing) a mirror plane on that plane. */
+  clipping: boolean;
 }
 
 export interface ArrayModifier extends ModifierBase {
@@ -47,6 +49,8 @@ export interface BevelModifier extends ModifierBase {
   type: "bevel";
   widthPx: number;
   angleDeg: number; // edges sharper than this get beveled
+  /** Profile segments, 1..6 (more than one rounds the bevel). */
+  segments: number;
 }
 
 export interface TriangulateModifier extends ModifierBase {
@@ -194,6 +198,7 @@ export function createModifier(type: ModifierType): ModelModifier {
         axes: { x: true, y: false, z: false },
         mergeSeam: true,
         mergeThresholdPx: 0.01,
+        clipping: false,
       };
     case "array":
       return {
@@ -210,7 +215,7 @@ export function createModifier(type: ModifierType): ModelModifier {
     case "solidify":
       return { ...base, type, thicknessPx: 1, offset: -1, rim: true };
     case "bevel":
-      return { ...base, type, widthPx: 1, angleDeg: 30 };
+      return { ...base, type, widthPx: 1, angleDeg: 30, segments: 1 };
     case "triangulate":
       return { ...base, type };
     case "spriteExtrude":
@@ -302,6 +307,7 @@ export function sanitizeModifiers(raw: unknown): ModelModifier[] {
           axes: { x: bool(ax.x, def.axes.x), y: bool(ax.y, def.axes.y), z: bool(ax.z, def.axes.z) },
           mergeSeam: bool(item.mergeSeam, def.mergeSeam),
           mergeThresholdPx: num(item.mergeThresholdPx, def.mergeThresholdPx, 0, 1000),
+          clipping: bool(item.clipping, def.clipping),
         });
         break;
       }
@@ -339,6 +345,7 @@ export function sanitizeModifiers(raw: unknown): ModelModifier[] {
           ...base,
           widthPx: num(item.widthPx, def.widthPx, 0, 10000),
           angleDeg: num(item.angleDeg, def.angleDeg, 0, 180),
+          segments: Math.round(num(item.segments, def.segments, 1, 6)),
         });
         break;
       case "triangulate":

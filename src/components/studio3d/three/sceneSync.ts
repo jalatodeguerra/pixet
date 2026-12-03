@@ -3,6 +3,7 @@ import { DEFAULT_MODEL3D_MATERIAL_ID, type Model3DEngine } from "../../../engine
 import type { EvaluatedNodePose } from "../../../engine/model3d/animEval";
 import { pixelEngine } from "../../../engine/document/PixelEngine";
 import { withoutHiddenFaces } from "../../../engine/model3d/meshSelect";
+import { faceCornerNormals, meshHasSmoothFaces, smoothVertexNormals } from "../../../engine/model3d/shading";
 import { getEvaluatedMesh, type ModifierContext } from "../../../engine/model3d/modifiers";
 import {
   buildPaddedTilesetAtlas,
@@ -349,6 +350,8 @@ interface RawFaceEmit {
     uv: [Vec2, Vec2, Vec2];
     col: [[number, number, number], [number, number, number], [number, number, number]];
     norm: [number, number, number];
+    /** Per-corner normals (smooth shading); the flat `norm` is used when absent. */
+    norms?: [Vec3, Vec3, Vec3];
   }>;
 }
 
@@ -512,9 +515,14 @@ function buildPolyMeshGeometry(
   ]);
 
   const emits: RawFaceEmit[] = [];
+  // Faces marked smooth (Shade Smooth) share averaged vertex normals; flat faces keep face normals.
+  const smooth = meshHasSmoothFaces(mesh) ? smoothVertexNormals(mesh) : null;
 
   for (const face of mesh.faces) {
     if (face.verts.length < 3) continue;
+    const cn = smooth ? faceCornerNormals(mesh, face, smooth) : null;
+    const pick = (a: number, b: number, c: number): [Vec3, Vec3, Vec3] | undefined =>
+      cn ? [cn[a], cn[b], cn[c]] : undefined;
     const matId = face.materialId || DEFAULT_MODEL3D_MATERIAL_ID;
     const texSize = resolveMaterialTexSize(matId, opts);
     let sourceUvs: readonly Vec2[] = face.uvs;
@@ -578,6 +586,7 @@ function buildPolyMeshGeometry(
             uv: [getUv(0), getUv(1), getUv(2)],
             col: [getCol(0), getCol(1), getCol(2)],
             norm,
+            norms: pick(0, 1, 2),
           },
         ],
       });
@@ -606,12 +615,14 @@ function buildPolyMeshGeometry(
               uv: [getUv(0), getUv(1), getUv(2)],
               col: [getCol(0), getCol(1), getCol(2)],
               norm: n1,
+              norms: pick(0, 1, 2),
             },
             {
               pos: [p0, p2, p3],
               uv: [getUv(0), getUv(2), getUv(3)],
               col: [getCol(0), getCol(2), getCol(3)],
               norm: n2,
+              norms: pick(0, 2, 3),
             },
           ],
         });
@@ -627,12 +638,14 @@ function buildPolyMeshGeometry(
               uv: [getUv(0), getUv(1), getUv(3)],
               col: [getCol(0), getCol(1), getCol(3)],
               norm: n1,
+              norms: pick(0, 1, 3),
             },
             {
               pos: [p1, p2, p3],
               uv: [getUv(1), getUv(2), getUv(3)],
               col: [getCol(1), getCol(2), getCol(3)],
               norm: n2,
+              norms: pick(1, 2, 3),
             },
           ],
         });
@@ -698,9 +711,10 @@ function assembleGeometry(emits: RawFaceEmit[]): BuiltGeometryResult {
           positions[pOff] = p[0];
           positions[pOff + 1] = p[1];
           positions[pOff + 2] = p[2];
-          normals[pOff] = tri.norm[0];
-          normals[pOff + 1] = tri.norm[1];
-          normals[pOff + 2] = tri.norm[2];
+          const nrm = tri.norms ? tri.norms[k] : tri.norm;
+          normals[pOff] = nrm[0];
+          normals[pOff + 1] = nrm[1];
+          normals[pOff + 2] = nrm[2];
           colors[pOff] = col[0];
           colors[pOff + 1] = col[1];
           colors[pOff + 2] = col[2];
@@ -814,7 +828,7 @@ export function syncModel3DScene(
 
   const fallbackMaterial =
     opts.materialById.values().next().value ??
-    new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: false });
 
   const atlasByTilesetId =
     opts.tileElapsedMs !== undefined && (opts.tilesets || opts.activeTileset)

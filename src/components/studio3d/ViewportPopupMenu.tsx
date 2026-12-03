@@ -26,6 +26,34 @@ const OPERATOR_BY_ID = new Map(MODEL_OPERATORS.map((op) => [op.id, op]));
 const SUBMENU_OPS: Record<string, ViewportPopupKind> = {
   addMenu: "add",
   shadingMenu: "shading",
+  delete: "delete",
+  merge: "merge",
+  extrudeMenu: "extrude",
+};
+
+/** Operator ids listed by the X / M / Alt+E menus (a null is a separator). */
+const OP_MENUS: Record<"delete" | "merge" | "extrude", { title: string; ids: Array<string | null> }> = {
+  delete: {
+    title: "Delete",
+    ids: [
+      "deleteVertices",
+      "deleteEdges",
+      "deleteFaces",
+      "deleteOnlyFaces",
+      null,
+      "dissolveVertices",
+      "dissolveEdges",
+      "dissolveFaces",
+    ],
+  },
+  merge: {
+    title: "Merge",
+    ids: ["mergeCenter", "mergeFirst", "mergeLast", "mergeCollapse", null, "mergeByDistance"],
+  },
+  extrude: {
+    title: "Extrude",
+    ids: ["extrudeNormals", "extrudeIndividual"],
+  },
 };
 
 function Item({
@@ -132,6 +160,32 @@ function AddMenuBody({ close }: { close: () => void }) {
   );
 }
 
+/** X (Delete), M (Merge) and Alt+E (Extrude) menus: a titled list of operators. */
+function OperatorMenuBody({ kind, close }: { kind: "delete" | "merge" | "extrude"; close: () => void }) {
+  const menu = OP_MENUS[kind];
+  return (
+    <>
+      <Header label={menu.title} />
+      {menu.ids.map((id, i) => {
+        if (id === null) return <Sep key={`s${i}`} />;
+        const op = OPERATOR_BY_ID.get(id);
+        if (!op) return null;
+        return (
+          <Item
+            key={id}
+            label={op.title}
+            testId={`m3d-${kind}-${id}`}
+            onClick={() => {
+              close();
+              op.run();
+            }}
+          />
+        );
+      })}
+    </>
+  );
+}
+
 function ShadingMenuBody({ close }: { close: () => void }) {
   const studio3d = useEditorStore((s) => s.studio3d);
   const patch = useEditorStore((s) => s.patchStudio3D);
@@ -164,13 +218,25 @@ function ShadingMenuBody({ close }: { close: () => void }) {
           />
         ),
       )}
+      <Sep />
+      <Item
+        label="Face Orientation"
+        showCheck
+        checked={studio3d.faceOrientation}
+        testId="m3d-shade-faceOrientation"
+        onClick={() => {
+          patch({ faceOrientation: !studio3d.faceOrientation });
+          close();
+        }}
+      />
     </>
   );
 }
 
 /**
  * Blender-style quick menus over the 3D viewport, opened at the mouse:
- * right-click (mode-aware context menu), Shift+A (Add) and Z (Shading).
+ * right-click (mode-aware context menu), Shift+A (Add), Z (Shading), X (Delete), M (Merge)
+ * and Alt+E (Extrude).
  * Esc or a click outside closes; arrow keys move between items, Enter runs one.
  */
 export function ViewportPopupMenu() {
@@ -245,7 +311,9 @@ export function ViewportPopupMenu() {
   let body: ReactNode;
   if (popup.kind === "context") body = <ContextMenuBody close={close} reopen={reopen} />;
   else if (popup.kind === "add") body = <AddMenuBody close={close} />;
-  else body = <ShadingMenuBody close={close} />;
+  else if (popup.kind === "delete" || popup.kind === "merge" || popup.kind === "extrude") {
+    body = <OperatorMenuBody kind={popup.kind} close={close} />;
+  } else body = <ShadingMenuBody close={close} />;
 
   return (
     <div

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 /** Quick menus that open over the 3D viewport at the mouse. */
-export type ViewportPopupKind = "context" | "add" | "shading";
+export type ViewportPopupKind = "context" | "add" | "shading" | "delete" | "merge" | "extrude";
 
 interface ViewportPopupState {
   popup: { kind: ViewportPopupKind; x: number; y: number } | null;

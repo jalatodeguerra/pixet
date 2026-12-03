@@ -27,6 +27,11 @@ import {
   SNAP_WITH_ENTRIES,
   snapTargetLabel,
 } from "../../engine/model3d/snapTargets";
+import {
+  TRANSFORM_ORIENTATION_ENTRIES,
+  transformOrientationLabel,
+} from "../../engine/model3d/modalTransform";
+import { PIVOT_POINT_ENTRIES, pivotPointLabel } from "../../engine/model3d/selectionGroups";
 import type { Rotate3DCameraPreset } from "../../engine/tools/rotate3d";
 import { useEditorStore } from "../../store/editorStore";
 import { applyStudio3DCameraPreset } from "./studio3dActions";
@@ -255,6 +260,63 @@ function EditAssistRow() {
   );
 }
 
+/** Transform Orientation (Global / Local / Normal) and Pivot Point dropdowns. */
+function TransformRow() {
+  const studio3d = useEditorStore((s) => s.studio3d);
+  const patch = useEditorStore((s) => s.patchStudio3D);
+  return (
+    <div className="m3d-vh-row" data-testid="m3d-transform-row">
+      <HeaderMenu
+        label={transformOrientationLabel(studio3d.transformOrientation)}
+        title="Transform Orientation: the space X / Y / Z constraints use during G / R / S (press an axis again to switch to Local, or Normal in Edit Mode)"
+        align="right"
+        testId="m3d-orientation-menu"
+      >
+        {(close) => (
+          <>
+            <div className="m3d-vh-menu-title">Transform Orientation</div>
+            {TRANSFORM_ORIENTATION_ENTRIES.map((o) => (
+              <MenuItem
+                key={o.id}
+                label={o.label}
+                hint={o.id === "normal" ? "Edit Mode" : undefined}
+                checked={studio3d.transformOrientation === o.id}
+                onClick={() => {
+                  patch({ transformOrientation: o.id });
+                  close();
+                }}
+              />
+            ))}
+          </>
+        )}
+      </HeaderMenu>
+      <HeaderMenu
+        label={pivotPointLabel(studio3d.pivotPoint)}
+        title="Transform Pivot Point for R / S. Individual Origins rotates / scales each object (Object Mode) or connected island (Edit Mode) about its own center."
+        align="right"
+        testId="m3d-pivot-menu"
+      >
+        {(close) => (
+          <>
+            <div className="m3d-vh-menu-title">Pivot Point</div>
+            {PIVOT_POINT_ENTRIES.map((p) => (
+              <MenuItem
+                key={p.id}
+                label={p.label}
+                checked={studio3d.pivotPoint === p.id}
+                onClick={() => {
+                  patch({ pivotPoint: p.id });
+                  close();
+                }}
+              />
+            ))}
+          </>
+        )}
+      </HeaderMenu>
+    </div>
+  );
+}
+
 function AxisGizmo({ quat }: { quat: readonly [number, number, number, number] }) {
   const pts = gizmoAxisPoints(quat);
   const c = 30;
@@ -441,6 +503,13 @@ export function ViewportHeader({
                     />
                   )
                 )}
+                <div className="m3d-vh-menu-sep" />
+                <MenuItem
+                  label="Face Orientation"
+                  hint="blue front, red back"
+                  checked={studio3d.faceOrientation}
+                  onClick={() => patchStudio3D({ faceOrientation: !studio3d.faceOrientation })}
+                />
               </>
             )}
           </HeaderMenu>
@@ -505,6 +574,7 @@ export function ViewportHeader({
           </button>
         </div>
         {inModel && <EditAssistRow />}
+        {inModel && <TransformRow />}
         <AxisGizmo quat={camQuat} />
       </div>
     </>

@@ -594,7 +594,7 @@ function buildAlphaClippedOverrideMaterial(
 
   if (kind === "normal") {
     const mat = new THREE.MeshNormalMaterial({
-      flatShading: true,
+      flatShading: false,
       side,
     });
     if (map && alphaTest > 0) {

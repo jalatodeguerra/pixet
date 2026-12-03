@@ -296,7 +296,7 @@ test("transformMeshVerticesByOp: rotate and scale about a world pivot", () => {
 test("HUD text reflects axis, value, typed input and snapping", () => {
   const op = resolveModalOp(input({ pointer: [250, 100], axis: [1, 0, 0] }));
   const hud = formatModalHud({ kind: "grab", axis: "x", typed: "", op });
-  assert.match(hud, /^Grab · X axis · 16 px — click\/Enter confirm, Esc cancel, X\/Y\/Z axis, Ctrl snap$/);
+  assert.match(hud, /^Grab · X axis · 16 px — click\/Enter confirm, Esc cancel, X\/Y\/Z axis \(Shift\+X\/Y\/Z plane, again = Local\), Ctrl snap, Shift precision$/);
   assert.match(formatModalHud({ kind: "rotate", axis: null, typed: "45" }), /^Rotate · 45°/);
   assert.match(formatModalHud({ kind: "scale", axis: "z", typed: "", op: { kind: "scale", factor: 1.5, axis: [0, 0, 1] }, snap: true }), /Scale · Z axis · 1\.5× · snap/);
   assert.match(formatModalHud({ kind: "extrude", axis: null, normalAxis: true, typed: "" }), /^Extrude · Normal axis/);

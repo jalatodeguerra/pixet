@@ -173,6 +173,15 @@ function ModifierParams({ nodeId, mod }: { nodeId: string; mod: ModelModifier })
             />
             <span>Merge seam vertices</span>
           </label>
+          <label className="m3d-checkbox-row" title="Edit Mode: vertices on the mirror plane stay on it, and vertices dragged across it are clamped to it">
+            <input
+              type="checkbox"
+              checked={mod.clipping}
+              data-testid="m3d-mirror-clipping"
+              onChange={(e) => patch({ clipping: e.target.checked })}
+            />
+            <span>Clipping</span>
+          </label>
           <NumField
             label="Merge threshold (px)"
             value={mod.mergeThresholdPx}
@@ -278,22 +287,32 @@ function ModifierParams({ nodeId, mod }: { nodeId: string; mod: ModelModifier })
       );
     case "bevel":
       return (
-        <div className="m3d-inline-pair">
+        <>
+          <div className="m3d-inline-pair">
+            <NumField
+              label="Width (px)"
+              value={mod.widthPx}
+              step={0.5}
+              min={0}
+              onCommit={(v) => patch({ widthPx: v })}
+            />
+            <NumField
+              label="Angle (deg)"
+              value={mod.angleDeg}
+              min={0}
+              max={180}
+              onCommit={(v) => patch({ angleDeg: v })}
+            />
+          </div>
           <NumField
-            label="Width (px)"
-            value={mod.widthPx}
-            step={0.5}
-            min={0}
-            onCommit={(v) => patch({ widthPx: v })}
+            label="Segments"
+            value={mod.segments}
+            min={1}
+            max={6}
+            integer
+            onCommit={(v) => patch({ segments: v })}
           />
-          <NumField
-            label="Angle (deg)"
-            value={mod.angleDeg}
-            min={0}
-            max={180}
-            onCommit={(v) => patch({ angleDeg: v })}
-          />
-        </div>
+        </>
       );
     case "triangulate":
       return <span className="mode-hint">Splits every quad into two triangles.</span>;

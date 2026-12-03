@@ -508,7 +508,7 @@ function applyBevel(mesh: PolyMeshData, m: BevelModifier, maxFaces: number): Pol
     edges.push([a, b]);
   }
   if (edges.length === 0) return clonePolyMeshData(mesh);
-  const res = bevelEdgeSet(mesh, edges, m.widthPx).mesh;
+  const res = bevelEdgeSet(mesh, edges, m.widthPx, m.segments).mesh;
   if (res.faces.length > maxFaces) return null;
   const prefix = `${m.id}.`;
   const seen = new Set(mesh.faces.map((f) => f.id));

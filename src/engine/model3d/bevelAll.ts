@@ -48,11 +48,47 @@ interface Occ {
   i: number;
 }
 
+export const MIN_BEVEL_SEGMENTS = 1;
+export const MAX_BEVEL_SEGMENTS = 6;
+
+export function clampBevelSegments(n: number): number {
+  if (!Number.isFinite(n)) return MIN_BEVEL_SEGMENTS;
+  return Math.max(MIN_BEVEL_SEGMENTS, Math.min(MAX_BEVEL_SEGMENTS, Math.round(n)));
+}
+
+/**
+ * Point `t` (0..1) of the circular-arc profile from `a` to `b` whose tangents meet at `ctrl`
+ * (a rational quadratic Bezier; the conic weight is cos of half the turning angle).
+ */
+export function profilePoint(a: Vec3, ctrl: Vec3, b: Vec3, t: number): Vec3 {
+  const d1 = sub(ctrl, a);
+  const d2 = sub(b, ctrl);
+  const l1 = len(d1);
+  const l2 = len(d2);
+  let w = 1;
+  if (l1 > 1e-9 && l2 > 1e-9) {
+    const c = Math.max(-1, Math.min(1, dot(d1, d2) / (l1 * l2)));
+    w = Math.max(0.2, Math.cos(Math.acos(c) / 2));
+  }
+  const u = 1 - t;
+  const wa = u * u;
+  const wc = 2 * w * u * t;
+  const wb = t * t;
+  const sum = wa + wc + wb;
+  return [
+    (a[0] * wa + ctrl[0] * wc + b[0] * wb) / sum,
+    (a[1] * wa + ctrl[1] * wc + b[1] * wb) / sum,
+    (a[2] * wa + ctrl[2] * wc + b[2] * wb) / sum,
+  ];
+}
+
 export function bevelEdgeSet(
   input: PolyMeshData,
   edges: ReadonlyArray<readonly [number, number]>,
-  widthPx: number
+  widthPx: number,
+  segmentsIn = 1
 ): { mesh: PolyMeshData; bevelFaceIds: string[] } {
+  const segments = clampBevelSegments(segmentsIn);
   const width = Number.isFinite(widthPx) ? Math.max(0, widthPx) : 0;
   if (width <= 1e-6 || edges.length === 0) return { mesh: clonePolyMeshData(input), bevelFaceIds: [] };
   const mesh = clonePolyMeshData(input);
@@ -104,6 +140,30 @@ export function bevelEdgeSet(
       slide.set(key, idx);
     }
     return idx;
+  };
+
+  // Rounded profile (segments > 1): the in-between vertices across a beveled edge at one end,
+  // listed from the corner of the face that traverses `v -> u` to the corner of the other face.
+  const mids = new Map<string, PolyCorner[]>();
+  const profileMids = (v: number, u: number, from: PolyCorner, to: PolyCorner): PolyCorner[] => {
+    const key = `${v}|${edgeKey(v, u)}`;
+    const cached = mids.get(key);
+    if (cached) return cached;
+    const list: PolyCorner[] = [];
+    for (let j = 1; j < segments; j++) {
+      const t = j / segments;
+      const p = profilePoint(V[from.v], origV[v], V[to.v], t);
+      const uv = lerp2(from.uv, to.uv, t);
+      const idx = V.length;
+      V.push([clean(p[0]), clean(p[1]), clean(p[2])]);
+      list.push({
+        v: idx,
+        uv: [clean(uv[0]), clean(uv[1])],
+        color: from.color && to.color ? lerpColor(from.color, to.color, t) : undefined,
+      });
+    }
+    mids.set(key, list);
+    return list;
   };
 
   // Per face corner: replacement corners (vertex + uv + color).
@@ -218,9 +278,16 @@ export function bevelEdgeSet(
     const bR = out[right.fi][right.i].at(-1) as PolyCorner;
     const aR = out[right.fi][(right.i + 1) % nr][0];
     const before = outFaces.length;
-    outFaces.push(
-      ...polygonToFaces([bL, aL, aR, bR], V, faceStyleOf(fl), alloc(), alloc)
-    );
+    const stripStyle = segments > 1 ? { ...faceStyleOf(fl), flatShading: false } : faceStyleOf(fl);
+    // Profile across the edge at both ends: a from the left face to the right, b the same way.
+    const pa = [aL, ...profileMids(a, b, aL, aR), aR];
+    const pbRev = [bR, ...profileMids(b, a, bR, bL), bL];
+    const pb = [...pbRev].reverse();
+    for (let j = 0; j < segments; j++) {
+      outFaces.push(
+        ...polygonToFaces([pb[j], pa[j], pa[j + 1], pb[j + 1]], V, stripStyle, alloc(), alloc)
+      );
+    }
     for (let i = before; i < outFaces.length; i++) bevelFaceIds.push(outFaces[i].id);
   }
 
@@ -265,7 +332,15 @@ export function bevelEdgeSet(
 
     for (const chain of chains) {
       const ring: PolyCorner[] = [];
-      for (const c of chain) ring.push(...out[c.fi][c.i]);
+      for (const c of chain) {
+        const own = out[c.fi][c.i];
+        ring.push(...own);
+        const d = succ.get(c);
+        if (segments > 1 && d && beveled.has(edgeKey(v, c.next))) {
+          // Walk the rounded profile across the beveled edge between the two faces.
+          ring.push(...profileMids(v, c.next, own[own.length - 1], out[d.fi][d.i][0]));
+        }
+      }
       const dedup: PolyCorner[] = [];
       for (const pc of ring) if (!dedup.some((q) => q.v === pc.v)) dedup.push(pc);
       if (dedup.length < 3) continue;
@@ -277,9 +352,9 @@ export function bevelEdgeSet(
         ref = [ref[0] + n[0], ref[1] + n[1], ref[2] + n[2]];
       }
       if (dot(pn, ref) < 0) dedup.reverse();
-      outFaces.push(
-        ...polygonToFaces(dedup, V, faceStyleOf(faces[chain[0].fi]), alloc(), alloc)
-      );
+      const patchStyle =
+        segments > 1 ? { ...faceStyleOf(faces[chain[0].fi]), flatShading: false } : faceStyleOf(faces[chain[0].fi]);
+      outFaces.push(...polygonToFaces(dedup, V, patchStyle, alloc(), alloc));
     }
   }
 

@@ -16,21 +16,25 @@ test("context menu is mode-aware", () => {
   assert.ok(obj.includes("toggleEdit"));
   assert.ok(obj.includes("joinObjects"));
   assert.ok(obj.includes("deleteObjects"));
+  assert.ok(obj.includes("shadeSmooth") && obj.includes("shadeFlat"));
   assert.ok(!obj.includes("extrude"));
 
   const face = opIds(contextMenuEntries("face"));
   assert.ok(face.includes("inset"));
   assert.ok(face.includes("trisToQuads"));
+  assert.ok(["dissolveFaces", "flipNormals", "recalcNormals", "shadeSmooth", "shadeFlat", "shrinkFatten", "extrudeMenu", "delete", "merge"].every((id) => face.includes(id)));
   assert.ok(!face.includes("joinObjects"));
 
   const edge = opIds(contextMenuEntries("edge"));
   assert.ok(edge.includes("loopCut"));
+  assert.ok(edge.includes("dissolveEdges") && edge.includes("merge") && edge.includes("delete"));
   assert.ok(edge.includes("edgeSlide"));
   assert.ok(!edge.includes("inset"));
 
   const vert = opIds(contextMenuEntries("vertex"));
   assert.ok(vert.includes("vertexSlide"));
   assert.ok(vert.includes("merge"));
+  assert.ok(vert.includes("dissolveVertices") && vert.includes("shrinkFatten"));
 });
 
 test("each menu starts with a header and has no duplicate ops", () => {

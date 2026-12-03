@@ -1,8 +1,11 @@
 import { performUndo } from "../document/historyActions.ts";
 import { pixelEngine } from "../document/PixelEngine.ts";
 import { clonePolyMeshData, DEFAULT_MODEL3D_MATERIAL_ID } from "./Model3DEngine.ts";
+import { MAX_BEVEL_SEGMENTS } from "./bevelAll.ts";
 import { applyEdgeRingCut, findEdgeRing, MAX_LOOP_CUTS } from "./loopCut.ts";
-import { bevelEdges, bevelVertices, extrudeFaces, extrudeVerticesAndEdges, insetFaces, transformMeshVertices } from "./meshOps.ts";
+import { bevelEdges, bevelVertices, collectAffectedVertexIndices, extrudeFaces, extrudeVerticesAndEdges, insetFaces, transformMeshVertices } from "./meshOps.ts";
+import { mergeByDistance } from "./mergeOps.ts";
+import { extrudeIndividualFaces, shrinkFatten } from "./normalOps.ts";
 import { mutateModel3D } from "./model3dActions.ts";
 import { facesFromSelection, trisToQuads, TRIS_TO_QUADS_DEFAULTS } from "./quadOps.ts";
 import type { ElementSelection } from "./meshSelect.ts";
@@ -15,7 +18,18 @@ import type { PolyMeshData, SelectionGranularity, Vec3 } from "./types.ts";
  * operator and re-runs it from the pre-op state with the new numbers.
  */
 
-export type LastOpKind = "extrude" | "extrudeMove" | "inset" | "bevel" | "loopCut" | "spin" | "trisToQuads";
+export type LastOpKind =
+  | "extrude"
+  | "extrudeMove"
+  | "inset"
+  | "bevel"
+  | "loopCut"
+  | "spin"
+  | "trisToQuads"
+  | "mergeByDistance"
+  | "shrinkFatten"
+  | "extrudeIndividual"
+  | "extrudeNormals";
 
 export interface LastOpField {
   key: string;
@@ -43,7 +57,14 @@ export const LAST_OP_FIELDS: Record<LastOpKind, LastOpField[]> = {
     { key: "thickness", label: "Thickness", step: 0.25, min: 0 },
     { key: "depth", label: "Depth", step: 0.25 },
   ],
-  bevel: [{ key: "width", label: "Width", step: 0.25, min: 0.05 }],
+  bevel: [
+    { key: "width", label: "Width", step: 0.25, min: 0.05 },
+    { key: "segments", label: "Segments", step: 1, min: 1, max: MAX_BEVEL_SEGMENTS, integer: true, unit: "" },
+  ],
+  mergeByDistance: [{ key: "distance", label: "Merge Distance", step: 0.01, min: 0 }],
+  shrinkFatten: [{ key: "distance", label: "Distance", step: 0.25 }],
+  extrudeIndividual: [{ key: "distance", label: "Distance", step: 0.25 }],
+  extrudeNormals: [{ key: "distance", label: "Distance", step: 0.25 }],
   loopCut: [
     { key: "cuts", label: "Number of Cuts", step: 1, min: 1, max: MAX_LOOP_CUTS, integer: true, unit: "" },
     { key: "factor", label: "Factor", step: 0.05, min: -1, max: 1, unit: "" },
@@ -70,6 +91,10 @@ export const LAST_OP_TITLES: Record<LastOpKind, string> = {
   loopCut: "Loop Cut",
   spin: "Spin",
   trisToQuads: "Tris to Quads",
+  mergeByDistance: "Merge by Distance",
+  shrinkFatten: "Shrink/Fatten",
+  extrudeIndividual: "Extrude Individual Faces",
+  extrudeNormals: "Extrude Along Normals",
 };
 
 
@@ -90,6 +115,8 @@ export const TRIS_TO_QUADS_PARAMS: LastOpParams = {
   compareUvs: 1,
   compareMaterials: 1,
 };
+
+export const MERGE_BY_DISTANCE_DEFAULT = 0.01;
 
 export const SPIN_DEFAULTS: LastOpParams = { steps: 12, angle: 360, axis: 1, center: 0 };
 
@@ -136,6 +163,39 @@ export function applyLastOperation(
     });
     if (!res) return null;
     return { mesh: res.mesh, granularity: "face", selection: { ...none, faces: res.newFaceIds } };
+  }
+  if (kind === "mergeByDistance") {
+    if (granularity === "object") return null;
+    const res = mergeByDistance(mesh, granularity, sel, params.distance ?? MERGE_BY_DISTANCE_DEFAULT);
+    if (res.weldedCount === 0) return null;
+    return {
+      mesh: res.mesh,
+      granularity,
+      selection: granularity === "vertex" ? { ...none, vertices: res.vertices } : { ...none },
+    };
+  }
+  if (kind === "shrinkFatten") {
+    const verts = collectAffectedVertexIndices(mesh, granularity, sel.vertices, sel.edges, sel.faces);
+    if (verts.length === 0) return null;
+    return { mesh: shrinkFatten(mesh, verts, params.distance ?? 0), granularity, selection: sel };
+  }
+  if (kind === "extrudeIndividual") {
+    if (sel.faces.length === 0) return null;
+    const res = extrudeIndividualFaces(mesh, sel.faces, params.distance ?? 0);
+    if (res.extrudedFaceIds.length === 0) return null;
+    return { mesh: res.mesh, granularity: "face", selection: { ...none, faces: res.extrudedFaceIds } };
+  }
+  if (kind === "extrudeNormals") {
+    if (sel.faces.length === 0) return null;
+    const res = extrudeFaces(mesh, sel.faces, 0);
+    if (res.extrudedFaceIds.length === 0) return null;
+    const caps = new Set(res.extrudedFaceIds);
+    const verts = collectAffectedVertexIndices(res.mesh, "face", [], [], res.extrudedFaceIds);
+    return {
+      mesh: shrinkFatten(res.mesh, verts, params.distance ?? 0, caps),
+      granularity: "face",
+      selection: { ...none, faces: res.extrudedFaceIds },
+    };
   }
   if (kind === "extrude") {
     if (sel.faces.length === 0) return null;
@@ -184,7 +244,7 @@ export function applyLastOperation(
   }
   const width = params.width ?? 0;
   if (granularity === "edge" && sel.edges.length > 0) {
-    const res = bevelEdges(mesh, sel.edges, width);
+    const res = bevelEdges(mesh, sel.edges, width, params.segments ?? 1);
     return { mesh: res.mesh, granularity: "face", selection: { ...none, faces: res.bevelFaceIds } };
   }
   if (granularity === "vertex" && sel.vertices.length > 0) {

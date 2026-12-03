@@ -4,6 +4,7 @@ import {
   clonePolyFace,
   clonePolyMeshData,
 } from "./Model3DEngine.ts";
+import { bevelEdgeSet } from "./bevelAll.ts";
 import { looseEdgeVertexSet, setLooseEdges } from "./looseEdges.ts";
 import {
   eulerDegToQuat,
@@ -90,7 +91,7 @@ function reverseFaceKeepingAnchor(face: PolyFace): PolyFace {
 }
 
 /** Vertices referenced by neither a face nor a loose edge. */
-function isolatedVertexSet(mesh: PolyMeshData): Set<number> {
+export function isolatedVertexSet(mesh: PolyMeshData): Set<number> {
   const used = looseEdgeVertexSet(mesh);
   for (const face of mesh.faces) for (const vi of face.verts) used.add(vi);
   const out = new Set<number>();
@@ -101,9 +102,11 @@ function isolatedVertexSet(mesh: PolyMeshData): Set<number> {
 /**
  * Drops vertices no face or loose edge uses (except `keep`) and renumbers faces and loose edges.
  */
-function compactUnusedVertices(
+export function compactUnusedVertices(
   mesh: PolyMeshData,
-  keep?: ReadonlySet<number>
+  keep?: ReadonlySet<number>,
+  /** Receives old vertex index -> new vertex index for every surviving vertex. */
+  outRemap?: Map<number, number>
 ): PolyMeshData {
   const used = looseEdgeVertexSet(mesh);
   if (keep) for (const vi of keep) used.add(vi);
@@ -118,10 +121,11 @@ function compactUnusedVertices(
   let usedCount = 0;
   for (const vi of used) if (vi >= 0 && vi < mesh.vertices.length) usedCount += 1;
   if (usedCount === mesh.vertices.length) {
+    if (outRemap) for (let i = 0; i < mesh.vertices.length; i++) outRemap.set(i, i);
     return mesh;
   }
 
-  const remap = new Map<number, number>();
+  const remap = outRemap ?? new Map<number, number>();
   const newVertices: Vec3[] = [];
   for (let i = 0; i < mesh.vertices.length; i++) {
     if (used.has(i)) {
@@ -152,7 +156,7 @@ function compactUnusedVertices(
 }
 
 /** Re-targets loose edges through a vertex remap (merge/weld); degenerate or covered ones vanish. */
-function remapLooseEdges(mesh: PolyMeshData, remap: ReadonlyArray<number>): void {
+export function remapLooseEdges(mesh: PolyMeshData, remap: ReadonlyArray<number>): void {
   if (!mesh.edges) return;
   setLooseEdges(
     mesh,
@@ -1013,7 +1017,7 @@ export function subdivideFacesOrLoopCut(
 // 6. Merge & Weld Vertices
 // ============================================================================
 
-function remapFacesAfterVertexMerge(
+export function remapFacesAfterVertexMerge(
   faces: ReadonlyArray<PolyFace>,
   remap: ReadonlyArray<number>,
   averageUvsOnCollapse: boolean
@@ -1154,15 +1158,18 @@ export function mergeVertices(
  */
 export function weldVerticesByDistance(
   mesh: PolyMeshData,
-  epsilonPx = 1e-4
-): { mesh: PolyMeshData; weldedCount: number } {
+  epsilonPx = 1e-4,
+  /** When given, only these vertices are welded (Merge > By Distance on a selection). */
+  only?: ReadonlySet<number>
+): { mesh: PolyMeshData; weldedCount: number; vertexMap: Map<number, number> } {
   const outMesh = clonePolyMeshData(mesh);
   const n = outMesh.vertices.length;
   const eps = Number.isFinite(epsilonPx) ? Math.max(0, epsilonPx) : 1e-4;
 
   if (n < 2) {
-    const compacted = compactUnusedVertices(outMesh, isolatedVertexSet(outMesh));
-    return { mesh: compacted, weldedCount: 0 };
+    const vertexMap = new Map<number, number>();
+    const compacted = compactUnusedVertices(outMesh, isolatedVertexSet(outMesh), vertexMap);
+    return { mesh: compacted, weldedCount: 0, vertexMap };
   }
 
   const parent = Array.from({ length: n }, (_, i) => i);
@@ -1189,6 +1196,7 @@ export function weldVerticesByDistance(
   const grid = new Map<string, number[]>();
 
   for (let i = 0; i < n; i++) {
+    if (only && !only.has(i)) continue;
     const [vx, vy, vz] = outMesh.vertices[i];
     const cx = Math.floor(vx * invCell);
     const cy = Math.floor(vy * invCell);
@@ -1255,17 +1263,22 @@ export function weldVerticesByDistance(
 
   const isolated = isolatedVertexSet(outMesh);
   if (weldedCount === 0) {
-    return { mesh: compactUnusedVertices(outMesh, isolated), weldedCount: 0 };
+    const vertexMap = new Map<number, number>();
+    return { mesh: compactUnusedVertices(outMesh, isolated, vertexMap), weldedCount: 0, vertexMap };
   }
 
   outMesh.faces = remapFacesAfterVertexMerge(outMesh.faces, remap, true);
   remapLooseEdges(outMesh, remap);
   const keep = new Set<number>();
   for (const vi of isolated) keep.add(remap[vi]);
-  return {
-    mesh: compactUnusedVertices(outMesh, keep),
-    weldedCount,
-  };
+  const compactMap = new Map<number, number>();
+  const compacted = compactUnusedVertices(outMesh, keep, compactMap);
+  const vertexMap = new Map<number, number>();
+  for (let i = 0; i < n; i++) {
+    const to = compactMap.get(remap[i]);
+    if (to !== undefined) vertexMap.set(i, to);
+  }
+  return { mesh: compacted, weldedCount, vertexMap };
 }
 
 // ============================================================================
@@ -1315,8 +1328,13 @@ export function flipFaceNormals(
 /**
  * Orients all faces outward relative to the mesh centroid.
  */
-export function recalculateOutwardNormals(mesh: PolyMeshData): PolyMeshData {
+export function recalculateOutwardNormals(
+  mesh: PolyMeshData,
+  /** Only these faces may be flipped (default: all). The centroid still uses the whole mesh. */
+  faceIds?: ReadonlyArray<string>
+): PolyMeshData {
   const outMesh = clonePolyMeshData(mesh);
+  const only = faceIds ? new Set(faceIds) : null;
   if (outMesh.faces.length === 0 || outMesh.vertices.length === 0) {
     return outMesh;
   }
@@ -1350,6 +1368,7 @@ export function recalculateOutwardNormals(mesh: PolyMeshData): PolyMeshData {
   ];
 
   outMesh.faces = outMesh.faces.map((face) => {
+    if (only && !only.has(face.id)) return face;
     const normal = computeFaceNormal(outMesh.vertices, face);
     const faceCenter = computeFaceCentroid(outMesh.vertices, face);
     const dot = vec3Dot(normal, vec3Sub(faceCenter, centroid));
@@ -2091,8 +2110,11 @@ function emitPolygonAsQuadsAndTris(
 export function bevelEdges(
   mesh: PolyMeshData,
   edges: ReadonlyArray<readonly [number, number]>,
-  widthPx: number
+  widthPx: number,
+  /** 1..6 profile segments; more than one builds a rounded profile (see bevelEdgeSet). */
+  segments = 1
 ): { mesh: PolyMeshData; bevelFaceIds: string[] } {
+  if (Math.round(segments) > 1) return bevelEdgeSet(mesh, edges, widthPx, segments);
   const safeWidth = Number.isFinite(widthPx) ? Math.max(0, widthPx) : 0;
   if (safeWidth <= 1e-6 || edges.length === 0) {
     return { mesh: clonePolyMeshData(mesh), bevelFaceIds: [] };

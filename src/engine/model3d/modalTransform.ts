@@ -38,6 +38,11 @@ export interface ModalResolveInput {
   pointer: Vec2;
   /** Unit world-space constraint axis, or null for free (view plane / view axis / uniform). */
   axis: Vec3 | null;
+  /**
+   * Plane lock (Shift+X/Y/Z): unit normal of the plane a grab / scale stays in. Grab moves freely
+   * inside the plane; scale leaves the normal direction alone. Rotate uses it as its axis.
+   */
+  planeNormal?: Vec3 | null;
   /** Raw typed numeric buffer (see `appendTypedChar`). */
   typed: string;
   snap: boolean;
@@ -67,6 +72,8 @@ export type ResolvedModalOp =
       factor: number;
       /** When set, scale only along this world axis. */
       axis: Vec3 | null;
+      /** When set, scale everything except along this world axis (plane lock). */
+      planeNormal?: Vec3 | null;
     };
 
 export const ROTATE_SNAP_DEG = 15;
@@ -122,13 +129,15 @@ function axisScreenDir(axis: Vec3, view: ModalViewBasis): Vec2 {
 }
 
 export function resolveModalOp(input: ModalResolveInput): ResolvedModalOp {
-  const { kind, view, axis, typed, snap } = input;
+  const { kind, view, typed, snap } = input;
+  const planeNormal = input.planeNormal ?? null;
+  const axis = kind === "rotate" && planeNormal ? planeNormal : input.axis;
   const typedValue = parseTypedNumber(typed);
   const ppu = Math.max(1e-6, input.ppu);
 
   if (kind === "grab") {
     if (typedValue !== null) {
-      const dir = axis ?? MODAL_AXIS_VECTORS.x;
+      const dir = axis ?? (planeNormal ? perpendicularInPlane(planeNormal) : MODAL_AXIS_VECTORS.x);
       return {
         kind: "grab",
         translation: vec3Scale(dir, typedValue / ppu),
@@ -159,11 +168,18 @@ export function resolveModalOp(input: ModalResolveInput): ResolvedModalOp {
       u = snapTo(u * ppu, snapStep) / ppu;
       v = snapTo(v * ppu, snapStep) / ppu;
     }
-    const translation = vec3Add(vec3Scale(view.right, u), vec3Scale(view.up, v));
+    let translation = vec3Add(vec3Scale(view.right, u), vec3Scale(view.up, v));
+    if (planeNormal) {
+      translation = planeConstrainedTranslation(translation, planeNormal, view.forward);
+      if (snapStep > 0) {
+        const snapped = translation.map((c) => snapTo(c * ppu, snapStep) / ppu) as Vec3;
+        translation = vec3Sub(snapped, vec3Scale(planeNormal, vec3Dot(snapped, planeNormal)));
+      }
+    }
     return {
       kind: "grab",
       translation,
-      valuePx: Math.hypot(u, v) * ppu,
+      valuePx: vec3Length(translation) * ppu,
     };
   }
 
@@ -192,7 +208,7 @@ export function resolveModalOp(input: ModalResolveInput): ResolvedModalOp {
 
   // scale
   if (typedValue !== null) {
-    return { kind: "scale", factor: typedValue, axis };
+    return { kind: "scale", factor: typedValue, axis, planeNormal };
   }
   const startDist = Math.hypot(
     input.startPointer[0] - input.pivotScreen[0],
@@ -210,7 +226,7 @@ export function resolveModalOp(input: ModalResolveInput): ResolvedModalOp {
     factor = dist / startDist;
   }
   if (snap) factor = snapTo(factor, SCALE_SNAP_STEP);
-  return { kind: "scale", factor, axis };
+  return { kind: "scale", factor, axis, planeNormal };
 }
 
 /**
@@ -243,6 +259,160 @@ export function resolveDistanceValue(input: {
   return Math.max(0, value);
 }
 
+/**
+ * Signed scalar modal value (Shrink / Fatten) in mesh px: positive when the pointer moved away
+ * from the pivot, negative when it moved toward it. A typed number overrides the mouse.
+ */
+export function resolveSignedDistanceValue(input: {
+  pivotScreen: Vec2;
+  startPointer: Vec2;
+  pointer: Vec2;
+  typed: string;
+  snap: boolean;
+  snapPx: number;
+  ppu: number;
+  worldPerPixel: number;
+}): number {
+  const typedValue = parseTypedNumber(input.typed);
+  if (typedValue !== null) return typedValue;
+  const d0 = Math.hypot(input.startPointer[0] - input.pivotScreen[0], input.startPointer[1] - input.pivotScreen[1]);
+  const d1 = Math.hypot(input.pointer[0] - input.pivotScreen[0], input.pointer[1] - input.pivotScreen[1]);
+  let value = (d1 - d0) * input.worldPerPixel * input.ppu;
+  if (input.snap) value = snapTo(value, Math.max(1e-6, input.snapPx));
+  return value;
+}
+
+// ---------------------------------------------------------------------------
+// Axis / plane constraints, orientations, precision
+// ---------------------------------------------------------------------------
+
+/** Orientation a constraint axis is measured in. */
+export type ConstraintSpace = "global" | "local" | "normal";
+
+export const TRANSFORM_ORIENTATION_ENTRIES: ReadonlyArray<{ id: ConstraintSpace; label: string }> = [
+  { id: "global", label: "Global" },
+  { id: "local", label: "Local" },
+  { id: "normal", label: "Normal" },
+];
+
+export function transformOrientationLabel(space: ConstraintSpace): string {
+  return TRANSFORM_ORIENTATION_ENTRIES.find((e) => e.id === space)?.label ?? "Global";
+}
+
+/** An active X / Y / Z constraint: one axis, or (plane) everything but that axis. */
+export interface ModalConstraint {
+  axis: ModalAxis;
+  /** Shift+axis: constrain to the plane orthogonal to the axis. */
+  plane: boolean;
+  space: ConstraintSpace;
+}
+
+/**
+ * Next constraint after the X / Y / Z key (`shift` = plane lock). The first press uses the
+ * header's transform orientation; a second press of the same key switches Global to Local
+ * (Edit Mode: Normal) and Local / Normal back to Global; a third press clears the constraint.
+ */
+export function nextConstraint(
+  prev: ModalConstraint | null,
+  axis: ModalAxis,
+  shift: boolean,
+  headerOrientation: ConstraintSpace,
+  editMode: boolean
+): ModalConstraint | null {
+  // Normal only exists in Edit Mode; Object Mode falls back to the object's own axes.
+  const primary: ConstraintSpace = headerOrientation === "normal" && !editMode ? "local" : headerOrientation;
+  const secondary: ConstraintSpace = primary === "global" ? (editMode ? "normal" : "local") : "global";
+  if (!prev || prev.axis !== axis || prev.plane !== shift) return { axis, plane: shift, space: primary };
+  if (prev.space === primary) return { axis, plane: shift, space: secondary };
+  return null;
+}
+
+/** Orthonormal frame (x, y, z axes) for a space; `normal` / `local` fall back to world axes. */
+export type OrientationFrame = [Vec3, Vec3, Vec3];
+export const GLOBAL_FRAME: OrientationFrame = [
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+];
+
+export interface OrientationFrames {
+  local: OrientationFrame | null;
+  normal: OrientationFrame | null;
+}
+
+/** Frame with Z along `normal` and a stable X / Y (Edit Mode "Normal" orientation). */
+export function buildNormalFrame(normal: Vec3): OrientationFrame {
+  const z = vec3Length(normal) > 1e-9 ? vec3Normalize(normal) : ([0, 0, 1] as Vec3);
+  const ref: Vec3 = Math.abs(z[1]) < 0.99 ? [0, 1, 0] : [1, 0, 0];
+  const x = vec3Normalize(vec3Cross(ref, z));
+  const y = vec3Cross(z, x);
+  return [x, y, z];
+}
+
+export interface ResolvedConstraint {
+  /** Single constraint axis, or null for plane locks. */
+  axis: Vec3 | null;
+  /** Plane normal for plane locks, else null. */
+  planeNormal: Vec3 | null;
+  /** The axes to draw (one for an axis lock, two for a plane lock) with their X/Y/Z identity. */
+  lines: Array<{ dir: Vec3; name: ModalAxis }>;
+}
+
+const AXIS_INDEX: Record<ModalAxis, 0 | 1 | 2> = { x: 0, y: 1, z: 2 };
+const ALL_AXES: ModalAxis[] = ["x", "y", "z"];
+
+export function resolveConstraint(c: ModalConstraint, frames: OrientationFrames): ResolvedConstraint {
+  const frame = (c.space === "local" ? frames.local : c.space === "normal" ? (frames.normal ?? frames.local) : null) ?? GLOBAL_FRAME;
+  const dir = (a: ModalAxis): Vec3 => frame[AXIS_INDEX[a]];
+  if (!c.plane) return { axis: dir(c.axis), planeNormal: null, lines: [{ dir: dir(c.axis), name: c.axis }] };
+  return {
+    axis: null,
+    planeNormal: dir(c.axis),
+    lines: ALL_AXES.filter((a) => a !== c.axis).map((a) => ({ dir: dir(a), name: a })),
+  };
+}
+
+/** "X axis", "X axis (Local)", "YZ plane (Normal)". */
+export function constraintLabel(c: ModalConstraint): string {
+  const space = c.space === "global" ? "" : ` (${transformOrientationLabel(c.space)})`;
+  if (c.plane) {
+    return `${ALL_AXES.filter((a) => a !== c.axis).map((a) => a.toUpperCase()).join("")} plane${space}`;
+  }
+  return `${c.axis.toUpperCase()} axis${space}`;
+}
+
+/** Some unit vector perpendicular to `n` (used for typed values on a plane lock). */
+export function perpendicularInPlane(n: Vec3): Vec3 {
+  const k = vec3Normalize(n);
+  const ref: Vec3 = Math.abs(k[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  return vec3Normalize(vec3Sub(ref, vec3Scale(k, vec3Dot(ref, k))));
+}
+
+/**
+ * Projects a view-plane translation `d` onto the plane through the pivot with unit normal `n`,
+ * along the view direction (what the cursor would hit on that plane). Falls back to dropping the
+ * normal component when the plane is nearly edge-on to the camera.
+ */
+export function planeConstrainedTranslation(d: Vec3, n: Vec3, forward: Vec3): Vec3 {
+  const k = vec3Normalize(n);
+  const nf = vec3Dot(k, forward);
+  if (Math.abs(nf) < 0.2) return vec3Sub(d, vec3Scale(k, vec3Dot(d, k)));
+  const s = -vec3Dot(k, d) / nf;
+  return vec3Add(d, vec3Scale(forward, s));
+}
+
+/** Holding Shift scales pointer motion by this much (Blender's precision mode). */
+export const PRECISION_FACTOR = 0.1;
+
+/**
+ * Advances the effective pointer used by a modal: raw motion since the previous event, scaled
+ * by PRECISION_FACTOR while Shift is held. Toggling Shift mid-drag never makes the value jump.
+ */
+export function advancePrecisionPointer(effective: Vec2, prevRaw: Vec2, raw: Vec2, precise: boolean): Vec2 {
+  const k = precise ? PRECISION_FACTOR : 1;
+  return [effective[0] + (raw[0] - prevRaw[0]) * k, effective[1] + (raw[1] - prevRaw[1]) * k];
+}
+
 // ---------------------------------------------------------------------------
 // Applying an operation
 // ---------------------------------------------------------------------------
@@ -272,6 +442,13 @@ export function applyOpToWorldPoint(op: ResolvedModalOp, pivot: Vec3, p: Vec3): 
     const k = vec3Normalize(op.axis);
     const along = vec3Dot(rel, k);
     return vec3Add(pivot, vec3Add(rel, vec3Scale(k, (op.factor - 1) * along)));
+  }
+  if (op.planeNormal) {
+    // Scale inside the plane: the component along the normal is untouched.
+    const k = vec3Normalize(op.planeNormal);
+    const along = vec3Dot(rel, k);
+    const inPlane = vec3Sub(rel, vec3Scale(k, along));
+    return vec3Add(pivot, vec3Add(vec3Scale(inPlane, op.factor), vec3Scale(k, along)));
   }
   return vec3Add(pivot, vec3Scale(rel, op.factor));
 }
@@ -355,7 +532,16 @@ export function transformMeshVerticesByOp(
 // HUD text
 // ---------------------------------------------------------------------------
 
-export type ModalHudKind = ModalTransformKind | "inset" | "bevel" | "extrude" | "slide" | "vslide";
+export type ModalHudKind =
+  | ModalTransformKind
+  | "inset"
+  | "bevel"
+  | "extrude"
+  | "slide"
+  | "vslide"
+  | "shrinkFatten"
+  | "extrudeNormals"
+  | "extrudeIndividual";
 
 const HUD_LABELS: Record<ModalHudKind, string> = {
   grab: "Grab",
@@ -366,7 +552,21 @@ const HUD_LABELS: Record<ModalHudKind, string> = {
   extrude: "Extrude",
   slide: "Edge Slide",
   vslide: "Vertex Slide",
+  shrinkFatten: "Shrink/Fatten",
+  extrudeNormals: "Extrude Along Normals",
+  extrudeIndividual: "Extrude Individual Faces",
 };
+
+/** Modals driven by one scalar distance (type a value, no axis keys). */
+export function isScalarModal(kind: ModalHudKind): boolean {
+  return (
+    kind === "inset" ||
+    kind === "bevel" ||
+    kind === "shrinkFatten" ||
+    kind === "extrudeNormals" ||
+    kind === "extrudeIndividual"
+  );
+}
 
 function trimNumber(n: number, digits: number): string {
   const s = n.toFixed(digits);
@@ -381,6 +581,8 @@ export function modalLabel(kind: ModalHudKind): string {
 export function formatModalHud(args: {
   kind: ModalHudKind;
   axis: ModalAxis | null;
+  /** Replaces the "X axis" chip (plane locks and Local / Normal spaces). */
+  constraintLabel?: string;
   /** True when a custom axis (extrude normal) is active and no X/Y/Z override is set. */
   normalAxis?: boolean;
   typed: string;
@@ -392,9 +594,10 @@ export function formatModalHud(args: {
   extras?: string[];
 }): string {
   const parts: string[] = [HUD_LABELS[args.kind]];
-  const scalar = args.kind === "inset" || args.kind === "bevel";
+  const scalar = isScalarModal(args.kind);
   if (!scalar) {
-    if (args.axis) parts.push(`${args.axis.toUpperCase()} axis`);
+    if (args.constraintLabel) parts.push(args.constraintLabel);
+    else if (args.axis) parts.push(`${args.axis.toUpperCase()} axis`);
     else if (args.normalAxis) parts.push("Normal axis");
   }
 
@@ -415,8 +618,8 @@ export function formatModalHud(args: {
   if (args.extras) parts.push(...args.extras);
 
   const tail = scalar
-    ? "click/Enter confirm, Esc cancel, type a value, Ctrl snap"
-    : "click/Enter confirm, Esc cancel, X/Y/Z axis, Ctrl snap";
+    ? "click/Enter confirm, Esc cancel, type a value, Ctrl snap, Shift precision"
+    : "click/Enter confirm, Esc cancel, X/Y/Z axis (Shift+X/Y/Z plane, again = Local), Ctrl snap, Shift precision";
   return `${parts.join(" · ")} — ${tail}`;
 }
 
