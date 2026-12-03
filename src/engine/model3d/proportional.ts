@@ -211,7 +211,7 @@ export function weightedOp(op: ResolvedModalOp, w: number): ResolvedModalOp {
     };
   }
   if (op.kind === "rotate") return { kind: "rotate", axis: op.axis, angleRad: op.angleRad * w };
-  return { kind: "scale", axis: op.axis, factor: 1 + (op.factor - 1) * w };
+  return { kind: "scale", axis: op.axis, planeNormal: op.planeNormal, factor: 1 + (op.factor - 1) * w };
 }
 
 function clean(n: number): number {
