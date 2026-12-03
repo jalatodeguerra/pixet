@@ -385,3 +385,11 @@ test("last operation re-runs a vertex / edge extrude with an offset", () => {
   assert.deepEqual(vert!.selection.vertices, [1]);
   assert.equal(applyLastOperation("extrudeMove", singleQuad(), "face", sel, {}), null);
 });
+
+test("mesh stats count loose edges and isolated vertices", async () => {
+  const { computeMeshStats } = await import("../src/engine/model3d/quadOps.ts");
+  const s = computeMeshStats({ vertices: [[0, 0, 0], [1, 0, 0], [2, 0, 0], [5, 5, 5]], faces: [], edges: [[0, 1], [1, 2]] });
+  assert.equal(s.verts, 4);
+  assert.equal(s.edges, 2);
+  assert.equal(s.faces, 0);
+});

@@ -111,6 +111,15 @@ export function enterEditMode(granularity?: EditGranularity): boolean {
   }
   eng.setSelectionGranularity(target);
   lastEditGranularity = target;
+  // A lone Single Vertex starts selected (like Blender's add-vertex), so E / Ctrl+Right-click extend it.
+  if (
+    node.mesh &&
+    node.mesh.faces.length === 0 &&
+    node.mesh.vertices.length === 1 &&
+    (eng.selectedVertices[node.id]?.length ?? 0) === 0
+  ) {
+    eng.selectedVertices[node.id] = [0];
+  }
   useEditorStore.getState().bumpModel3DVersion();
   return true;
 }
