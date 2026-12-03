@@ -20,6 +20,8 @@ export interface SpinParams {
   /** Axis through `center` (mesh-local). Need not be normalised. */
   axis: Vec3;
   center: Vec3;
+  /** Translation along the axis per step (mesh px). Non-zero builds a helix (Screw modifier) and never closes the loop. */
+  risePerStep?: number;
 }
 
 export interface SpinResult {
@@ -115,6 +117,8 @@ export function spinEdges(
   const totalRad = ((full ? 360 * Math.sign(params.angleDeg || 1) : params.angleDeg) * Math.PI) / 180;
   if (Math.abs(totalRad) < 1e-9) return null;
   const stepRad = totalRad / steps;
+  const rise = params.risePerStep ?? 0;
+  const closed = full && Math.abs(rise) < 1e-9;
 
   const mesh = clonePolyMeshData(input);
   const profile: number[] = [];
@@ -150,10 +154,10 @@ export function spinEdges(
     const along = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];
     const r = Math.hypot(d[0] - axis[0] * along, d[1] - axis[1] * along, d[2] - axis[2] * along);
     radius.set(v, r);
-    if (r <= tol) onAxis.add(v);
+    if (r <= tol && closed) onAxis.add(v);
   }
 
-  const ringCount = full ? steps : steps + 1; // ring 0 is the original profile
+  const ringCount = closed ? steps : steps + 1; // ring 0 is the original profile
   const rings: Array<Map<number, number>> = [];
   for (let i = 0; i < ringCount; i++) {
     const ring = new Map<number, number>();
@@ -169,14 +173,15 @@ export function spinEdges(
           continue;
         }
         const p = rotatePoint(mesh.vertices[v], params.center, axis, cos, sin);
+        const h = rise * i;
         ring.set(v, mesh.vertices.length);
-        mesh.vertices.push([clean(p[0]), clean(p[1]), clean(p[2])]);
+        mesh.vertices.push([clean(p[0] + axis[0] * h), clean(p[1] + axis[1] * h), clean(p[2] + axis[2] * h)]);
       }
     }
     rings.push(ring);
   }
   const newVertexCount = mesh.vertices.length - input.vertices.length;
-  const ringAt = (i: number) => rings[full ? i % steps : i];
+  const ringAt = (i: number) => rings[closed ? i % steps : i];
 
   const used = new Set(mesh.faces.map((f) => f.id));
   const alloc = makeIdAllocator(used, "spin");

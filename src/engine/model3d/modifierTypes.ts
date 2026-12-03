@@ -20,6 +20,11 @@ export interface MirrorModifier extends ModifierBase {
   mergeThresholdPx: number;
   /** Edit Mode transforms keep vertices on (or crossing) a mirror plane on that plane. */
   clipping: boolean;
+  /** Mirrored copies get their UVs flipped in U / V (about the source UV bounds) ... */
+  flipU: boolean;
+  flipV: boolean;
+  /** ... and shifted by this many texture pixels in U, so the copy can sit in its own atlas region. */
+  offsetU: number;
 }
 
 export interface ArrayModifier extends ModifierBase {
@@ -55,6 +60,43 @@ export interface BevelModifier extends ModifierBase {
 
 export interface TriangulateModifier extends ModifierBase {
   type: "triangulate";
+}
+
+export type SimpleDeformMode = "bend" | "taper" | "twist";
+export type DeformAxis = "x" | "y" | "z";
+
+/**
+ * Bends, tapers or twists the mesh along `axis` over the mesh's bounds on that axis (the low end
+ * stays put). Bend arcs the mesh toward +Y (X axis) or +X (Y / Z axis) by `angleDeg` in total,
+ * Twist rotates it about the axis by `angleDeg` in total, Taper scales the cross section by
+ * `1 + factor * t` (t runs 0..1 along the axis) about the node pivot.
+ */
+export interface SimpleDeformModifier extends ModifierBase {
+  type: "simpleDeform";
+  mode: SimpleDeformMode;
+  axis: DeformAxis;
+  angleDeg: number; // bend / twist
+  factor: number; // taper
+}
+
+export type DecimateMode = "planar" | "collapse";
+
+/** Planar merges near-coplanar triangle pairs into quads; Collapse removes edges until `ratio` of the faces is left. */
+export interface DecimateModifier extends ModifierBase {
+  type: "decimate";
+  mode: DecimateMode;
+  ratio: number; // 0.01..1 (collapse)
+  angleDeg: number; // 0..90 (planar)
+}
+
+/** Non-destructive Spin: sweeps the loose edges (or open boundary) around the pivot axis, optionally rising along it into a helix. */
+export interface ScrewModifier extends ModifierBase {
+  type: "screw";
+  axis: DeformAxis;
+  angleDeg: number;
+  steps: number;
+  /** Total travel along the axis over the whole sweep (px). */
+  screwPx: number;
 }
 
 export type SpriteExtrudeProfile = "slab" | "bevel" | "pillow" | "heightmap";
@@ -128,7 +170,10 @@ export type ModelModifier =
   | SubdivideModifier
   | SolidifyModifier
   | BevelModifier
-  | TriangulateModifier;
+  | TriangulateModifier
+  | SimpleDeformModifier
+  | DecimateModifier
+  | ScrewModifier;
 
 export type ModifierType = ModelModifier["type"];
 
@@ -139,6 +184,9 @@ export const MODIFIER_TYPES: readonly ModifierType[] = [
   "solidify",
   "bevel",
   "triangulate",
+  "simpleDeform",
+  "decimate",
+  "screw",
   "spriteExtrude",
   "spriteStack",
   "spriteShape",
@@ -162,6 +210,9 @@ export const MODIFIER_LABELS: Record<ModifierType, string> = {
   solidify: "Solidify",
   bevel: "Bevel",
   triangulate: "Triangulate",
+  simpleDeform: "Simple Deform",
+  decimate: "Decimate",
+  screw: "Screw",
   spriteExtrude: "Sprite Extrude",
   spriteStack: "Sprite Stack",
   spriteShape: "Sprite Shape",
@@ -170,6 +221,7 @@ export const MODIFIER_LABELS: Record<ModifierType, string> = {
 export const MODIFIER_LIMITS = {
   maxArrayCount: 128,
   maxSubdivideLevels: 3,
+  maxScrewSteps: 64,
   maxModifiersPerNode: 32,
   maxSpriteDepthPx: 32,
   maxSpriteSliceSpacingPx: 16,
@@ -199,6 +251,9 @@ export function createModifier(type: ModifierType): ModelModifier {
         mergeSeam: true,
         mergeThresholdPx: 0.01,
         clipping: false,
+        flipU: false,
+        flipV: false,
+        offsetU: 0,
       };
     case "array":
       return {
@@ -218,6 +273,12 @@ export function createModifier(type: ModifierType): ModelModifier {
       return { ...base, type, widthPx: 1, angleDeg: 30, segments: 1 };
     case "triangulate":
       return { ...base, type };
+    case "simpleDeform":
+      return { ...base, type, mode: "bend", axis: "y", angleDeg: 45, factor: 0.5 };
+    case "decimate":
+      return { ...base, type, mode: "collapse", ratio: 0.5, angleDeg: 5 };
+    case "screw":
+      return { ...base, type, axis: "y", angleDeg: 360, steps: 12, screwPx: 0 };
     case "spriteExtrude":
       return { ...base, type, depthPx: 4, profile: "slab", alphaThreshold: 128 };
     case "spriteStack":
@@ -308,6 +369,9 @@ export function sanitizeModifiers(raw: unknown): ModelModifier[] {
           mergeSeam: bool(item.mergeSeam, def.mergeSeam),
           mergeThresholdPx: num(item.mergeThresholdPx, def.mergeThresholdPx, 0, 1000),
           clipping: bool(item.clipping, def.clipping),
+          flipU: bool(item.flipU, def.flipU),
+          flipV: bool(item.flipV, def.flipV),
+          offsetU: num(item.offsetU, def.offsetU, -100000, 100000),
         });
         break;
       }
@@ -350,6 +414,35 @@ export function sanitizeModifiers(raw: unknown): ModelModifier[] {
         break;
       case "triangulate":
         out.push({ ...def, ...base });
+        break;
+      case "simpleDeform":
+        out.push({
+          ...def,
+          ...base,
+          mode: item.mode === "taper" || item.mode === "twist" ? item.mode : "bend",
+          axis: item.axis === "x" || item.axis === "z" ? item.axis : "y",
+          angleDeg: num(item.angleDeg, def.angleDeg, -720, 720),
+          factor: num(item.factor, def.factor, -10, 10),
+        });
+        break;
+      case "decimate":
+        out.push({
+          ...def,
+          ...base,
+          mode: item.mode === "planar" ? "planar" : "collapse",
+          ratio: num(item.ratio, def.ratio, 0.01, 1),
+          angleDeg: num(item.angleDeg, def.angleDeg, 0, 90),
+        });
+        break;
+      case "screw":
+        out.push({
+          ...def,
+          ...base,
+          axis: item.axis === "x" || item.axis === "z" ? item.axis : "y",
+          angleDeg: num(item.angleDeg, def.angleDeg, -720, 720),
+          steps: Math.round(num(item.steps, def.steps, 1, MODIFIER_LIMITS.maxScrewSteps)),
+          screwPx: num(item.screwPx, def.screwPx, -100000, 100000),
+        });
         break;
       case "spriteExtrude": {
         const prof = item.profile;

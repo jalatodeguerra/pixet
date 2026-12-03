@@ -68,6 +68,11 @@ export interface PolyMeshData {
    * vertex extrusion / extrude-to-cursor. Optional: absent in older files and when empty.
    */
   edges?: Array<[number, number]>;
+  /**
+   * UV seam edges (Mark Seam / seam-based Unwrap) as normalized `[lo, hi]` vertex pairs. Optional:
+   * absent in older files and when empty. Entries that no face uses any more are ignored.
+   */
+  seams?: Array<[number, number]>;
 }
 
 /**

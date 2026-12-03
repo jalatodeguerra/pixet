@@ -146,6 +146,9 @@ export function clonePolyMeshData(m: PolyMeshData): PolyMeshData {
     ...(m.edges && m.edges.length > 0
       ? { edges: m.edges.map((e): [number, number] => [e[0], e[1]]) }
       : {}),
+    ...(m.seams && m.seams.length > 0
+      ? { seams: m.seams.map((e): [number, number] => [e[0], e[1]]) }
+      : {}),
   };
 }
 

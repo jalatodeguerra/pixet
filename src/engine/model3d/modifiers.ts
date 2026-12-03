@@ -15,13 +15,19 @@
 import { cloneModelNode, clonePolyFace, clonePolyMeshData } from "./Model3DEngine.ts";
 import { bevelEdgeSet } from "./bevelAll.ts";
 import { computeFaceNormal } from "./meshOps.ts";
+import { pruneLooseEdges } from "./looseEdges.ts";
+import { trisToQuads } from "./quadOps.ts";
+import { spinEdges, SPIN_AXES } from "./spin.ts";
 import { catmullClark } from "./subsurf.ts";
-import { cloneModifiers, isSpriteModifierType } from "./modifierTypes.ts";
+import { cloneModifiers, isSpriteModifierType, MODIFIER_LIMITS as LIMITS } from "./modifierTypes.ts";
 import type {
   ArrayModifier,
   BevelModifier,
+  DecimateModifier,
   MirrorModifier,
   ModelModifier,
+  ScrewModifier,
+  SimpleDeformModifier,
   SolidifyModifier,
   SpriteExtrudeModifier,
   SpriteShapeModifier,
@@ -51,9 +57,12 @@ export {
 export type {
   ArrayModifier,
   BevelModifier,
+  DecimateModifier,
   MirrorModifier,
   ModelModifier,
   ModifierType,
+  ScrewModifier,
+  SimpleDeformModifier,
   SolidifyModifier,
   SpriteExtrudeModifier,
   SpriteShapeModifier,
@@ -198,7 +207,8 @@ function mirrorOnce(
   plane: number,
   merge: boolean,
   thr: number,
-  prefix: string
+  prefix: string,
+  uv: { flipU: boolean; flipV: boolean; offsetU: number } = { flipU: false, flipV: false, offsetU: 0 }
 ): PolyMeshData {
   const n = mesh.vertices.length;
   const vertices: Vec3[] = mesh.vertices.map((v) => [v[0], v[1], v[2]]);
@@ -219,10 +229,31 @@ function mirrorOnce(
     }
   }
   const faces: PolyFace[] = mesh.faces.map(clonePolyFace);
+  // UV flips mirror about the centre of the source UV bounds, so the copy stays in the same atlas area.
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  if (uv.flipU || uv.flipV) {
+    for (const f of mesh.faces) {
+      for (const [u, v] of f.uvs) {
+        if (u < minU) minU = u;
+        if (u > maxU) maxU = u;
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      }
+    }
+  }
   for (const f of mesh.faces) {
     const r = reverseFace(f);
     r.id = `${prefix}${f.id}`;
     r.verts = r.verts.map((v) => v + n);
+    if (uv.flipU || uv.flipV || uv.offsetU !== 0) {
+      r.uvs = r.uvs.map(([u, v]): Vec2 => [
+        (uv.flipU ? minU + maxU - u : u) + uv.offsetU,
+        uv.flipV ? minV + maxV - v : v,
+      ]);
+    }
     faces.push(r);
   }
   return remapAndCompact(vertices, faces, remap);
@@ -238,7 +269,11 @@ function applyMirror(mesh: PolyMeshData, m: MirrorModifier, pivot: Vec3, maxFace
   for (const [axis, on, label] of axes) {
     if (!on) continue;
     if (cur.faces.length * 2 > maxFaces) return null;
-    cur = mirrorOnce(cur, axis, pivot[axis], m.mergeSeam, Math.max(0, m.mergeThresholdPx), `${m.id}.m${label}.`);
+    cur = mirrorOnce(cur, axis, pivot[axis], m.mergeSeam, Math.max(0, m.mergeThresholdPx), `${m.id}.m${label}.`, {
+      flipU: !!m.flipU,
+      flipV: !!m.flipV,
+      offsetU: m.offsetU ?? 0,
+    });
   }
   return cur === mesh ? clonePolyMeshData(mesh) : cur;
 }
@@ -558,6 +593,172 @@ function applyTriangulate(mesh: PolyMeshData, id: string, maxFaces: number): Pol
   return { vertices: mesh.vertices.map((v) => [v[0], v[1], v[2]]), faces: out };
 }
 
+
+// ---------------------------------------------------------------------------
+// Simple Deform (bend / taper / twist)
+// ---------------------------------------------------------------------------
+
+const AXIS_INDEX = { x: 0, y: 1, z: 2 } as const;
+/** Bend direction axis for each deform axis: X bends toward +Y, Y and Z toward +X. */
+const BEND_TOWARD: Record<"x" | "y" | "z", 0 | 1 | 2> = { x: 1, y: 0, z: 0 };
+
+/** Pure deform of a vertex list (see SimpleDeformModifier). `pivot` is the node pivot. */
+export function simpleDeformVertices(
+  vertices: ReadonlyArray<Vec3>,
+  m: Pick<SimpleDeformModifier, "mode" | "axis" | "angleDeg" | "factor">,
+  pivot: Vec3
+): Vec3[] {
+  const a = AXIS_INDEX[m.axis];
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of vertices) {
+    if (v[a] < lo) lo = v[a];
+    if (v[a] > hi) hi = v[a];
+  }
+  const L = hi - lo;
+  if (!Number.isFinite(L) || L < 1e-9) return vertices.map((v): Vec3 => [v[0], v[1], v[2]]);
+  const theta = (m.angleDeg * Math.PI) / 180;
+  const b = BEND_TOWARD[m.axis];
+  const c = (3 - a - b) as 0 | 1 | 2; // the remaining axis
+  return vertices.map((v): Vec3 => {
+    const out: Vec3 = [v[0], v[1], v[2]];
+    const t = (v[a] - lo) / L;
+    if (m.mode === "bend") {
+      if (Math.abs(theta) < 1e-9) return out;
+      const R = L / theta;
+      const phi = theta * t;
+      const off = v[b] - pivot[b];
+      out[a] = lo + (R - off) * Math.sin(phi);
+      out[b] = pivot[b] + R - (R - off) * Math.cos(phi);
+    } else if (m.mode === "twist") {
+      const phi = theta * t;
+      const cs = Math.cos(phi);
+      const sn = Math.sin(phi);
+      const x = v[b] - pivot[b];
+      const y = v[c] - pivot[c];
+      out[b] = pivot[b] + x * cs - y * sn;
+      out[c] = pivot[c] + x * sn + y * cs;
+    } else {
+      const k = 1 + m.factor * t;
+      out[b] = pivot[b] + (v[b] - pivot[b]) * k;
+      out[c] = pivot[c] + (v[c] - pivot[c]) * k;
+    }
+    return out;
+  });
+}
+
+function applySimpleDeform(mesh: PolyMeshData, m: SimpleDeformModifier, pivot: Vec3): PolyMeshData {
+  const out = clonePolyMeshData(mesh);
+  out.vertices = simpleDeformVertices(mesh.vertices, m, pivot);
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Decimate (planar / collapse). Output stays tris and quads.
+// ---------------------------------------------------------------------------
+
+/** Collapses the shortest edges (greedy, non-overlapping per pass) until about `ratio` of the faces remain. */
+export function collapseDecimate(mesh: PolyMeshData, ratio: number): PolyMeshData {
+  const target = Math.max(1, Math.round(mesh.faces.length * Math.min(1, Math.max(0.01, ratio))));
+  let cur = clonePolyMeshData(mesh);
+  for (let pass = 0; pass < 60 && cur.faces.length > target; pass++) {
+    const edges = new Map<string, [number, number, number]>();
+    for (const f of cur.faces) {
+      for (let i = 0; i < f.verts.length; i++) {
+        const a = f.verts[i];
+        const b = f.verts[(i + 1) % f.verts.length];
+        const k = edgeKey(a, b);
+        if (edges.has(k)) continue;
+        const p = cur.vertices[a];
+        const q = cur.vertices[b];
+        edges.set(k, [a, b, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])]);
+      }
+    }
+    const order = [...edges.values()].sort((x, y) => x[2] - y[2]);
+    const budget = Math.max(1, Math.ceil((cur.faces.length - target) / 2));
+    const remap = cur.vertices.map((_, i) => i);
+    const touched = new Set<number>();
+    const verts = cur.vertices.map((v): Vec3 => [v[0], v[1], v[2]]);
+    let done = 0;
+    for (const [a, b] of order) {
+      if (done >= budget) break;
+      if (touched.has(a) || touched.has(b)) continue;
+      touched.add(a);
+      touched.add(b);
+      verts[a] = [
+        (verts[a][0] + verts[b][0]) / 2,
+        (verts[a][1] + verts[b][1]) / 2,
+        (verts[a][2] + verts[b][2]) / 2,
+      ];
+      remap[b] = a;
+      done++;
+    }
+    if (done === 0) break;
+    const next = remapAndCompact(verts, cur.faces, remap);
+    if (next.faces.length === 0) break;
+    if (next.faces.length < target && cur.faces.length > target) {
+      // Overshot: keep the closer of the two.
+      cur = Math.abs(next.faces.length - target) <= Math.abs(cur.faces.length - target) ? next : cur;
+      break;
+    }
+    cur = next;
+  }
+  return cur;
+}
+
+function applyDecimate(mesh: PolyMeshData, m: DecimateModifier): PolyMeshData {
+  if (m.mode === "planar") {
+    const res = trisToQuads(mesh, null, {
+      faceAngle: Math.max(0, m.angleDeg),
+      shapeAngle: 40,
+      compareUvs: false,
+      compareMaterials: true,
+    });
+    return res.mesh === mesh ? clonePolyMeshData(mesh) : res.mesh;
+  }
+  if (m.ratio >= 0.999) return clonePolyMeshData(mesh);
+  return collapseDecimate(mesh, m.ratio);
+}
+
+// ---------------------------------------------------------------------------
+// Screw (non-destructive Spin)
+// ---------------------------------------------------------------------------
+
+function applyScrew(mesh: PolyMeshData, m: ScrewModifier, pivot: Vec3, maxFaces: number): PolyMeshData | null {
+  const steps = Math.max(1, Math.min(LIMITS.maxScrewSteps, Math.round(m.steps)));
+  // Profile: the wire edges, else the open boundary of the faces.
+  let profile: Array<[number, number]> = (mesh.edges ?? []).map((e): [number, number] => [e[0], e[1]]);
+  if (profile.length === 0) {
+    const use = new Map<string, { n: number; e: [number, number] }>();
+    for (const f of mesh.faces) {
+      for (let i = 0; i < f.verts.length; i++) {
+        const a = f.verts[i];
+        const b = f.verts[(i + 1) % f.verts.length];
+        const k = edgeKey(a, b);
+        const cur = use.get(k);
+        if (cur) cur.n++;
+        else use.set(k, { n: 1, e: [a, b] });
+      }
+    }
+    profile = [...use.values()].filter((u) => u.n === 1).map((u) => u.e);
+  }
+  if (profile.length === 0) return clonePolyMeshData(mesh);
+  if (profile.length * steps + mesh.faces.length > maxFaces) return null;
+  const res = spinEdges(mesh, profile, {
+    steps,
+    angleDeg: m.angleDeg,
+    axis: SPIN_AXES[m.axis],
+    center: pivot,
+    risePerStep: m.screwPx / steps,
+  });
+  if (!res) return clonePolyMeshData(mesh);
+  const out = res.mesh;
+  pruneLooseEdges(out);
+  const prefix = `${m.id}.`;
+  for (const f of out.faces) if (res.newFaceIds.includes(f.id)) f.id = prefix + f.id;
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Stack evaluation
 // ---------------------------------------------------------------------------
@@ -586,6 +787,12 @@ function applyOne(
       return applyBevel(mesh, m, maxFaces);
     case "triangulate":
       return applyTriangulate(mesh, m.id, maxFaces);
+    case "simpleDeform":
+      return applySimpleDeform(mesh, m, pivot);
+    case "decimate":
+      return applyDecimate(mesh, m);
+    case "screw":
+      return applyScrew(mesh, m, pivot, maxFaces);
   }
 }
 
