@@ -27,6 +27,7 @@ import {
 import { type DitherPattern } from "../../engine/tools/dither";
 import { renderGradientToBuffer } from "../../engine/tools/gradient";
 import { snapPointToGuides } from "../../engine/tools/guides";
+import { caretPixelOffset, clampCaret } from "../../engine/tools/textCaret";
 import { applyInkPixel, type InkContext, type InkMode } from "../../engine/tools/ink";
 import {
   applyPixelPerfectFilter,
@@ -58,7 +59,6 @@ import {
 } from "../../engine/tools/colorReplaceTool";
 import {
   getPixelFont,
-  layoutText,
   renderTextStamp,
 } from "../../engine/tools/pixelFont";
 import { expandSymmetryV2, type SymmetryConfig } from "../../engine/tools/symmetry";
@@ -89,6 +89,8 @@ export interface TextSession {
   x: number;
   y: number;
   text: string;
+  /** Insertion point: UTF-16 offset into `text`. */
+  caret: number;
   layerId: string;
   frameIndex: number;
   /** Bumps whenever a new session starts so the input can re-focus. */
@@ -538,11 +540,16 @@ export function useDrawPointer({
     for (const p of stamp.fill) {
       ob.setPixel(p.x, p.y, colors.fill[0], colors.fill[1], colors.fill[2], colors.fill[3]);
     }
-    // Caret at the insertion point (end of text), one glyph tall.
-    const layout = layoutText(session.text, opts);
+    // Caret at the insertion point, one glyph tall.
     const info = getPixelFont(opts.font);
-    const cx = session.x + layout.caretX;
-    const cy = session.y + layout.caretY;
+    const off = caretPixelOffset(session.text, session.caret, {
+      glyphWidth: info.glyphWidth,
+      glyphHeight: info.glyphHeight,
+      letterSpacing: opts.letterSpacing,
+      lineSpacing: opts.lineSpacing,
+    });
+    const cx = session.x + off.x;
+    const cy = session.y + off.y;
     for (let dy = 0; dy < info.glyphHeight; dy++) {
       ob.setPixel(cx, cy + dy, 255, 255, 255, 220);
     }
@@ -577,10 +584,19 @@ export function useDrawPointer({
     renderOverlayOnly();
   };
 
-  const setTextValue = (text: string) => {
+  const setTextValue = (text: string, caret?: number) => {
     const session = textRef.current;
     if (!session) return;
-    setTextSession({ ...session, text });
+    setTextSession({ ...session, text, caret: clampCaret(text, caret ?? text.length) });
+    renderTextPreview();
+  };
+
+  const setTextCaret = (caret: number) => {
+    const session = textRef.current;
+    if (!session) return;
+    const next = clampCaret(session.text, caret);
+    if (next === session.caret) return;
+    setTextSession({ ...session, caret: next });
     renderTextPreview();
   };
 
@@ -1482,6 +1498,7 @@ export function useDrawPointer({
         x: px,
         y: py,
         text: "",
+        caret: 0,
         layerId: activeLayer.id,
         frameIndex: state.currentFrame,
         id: ++textIdRef.current,
@@ -2800,6 +2817,7 @@ export function useDrawPointer({
     dragPreview,
     textSession,
     setTextValue,
+    setTextCaret,
     commitText,
     cancelText,
     hasActiveStroke,

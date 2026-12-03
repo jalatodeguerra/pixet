@@ -1,28 +1,45 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { applyCaretKey, caretColumn } from "../../engine/tools/textCaret";
 import type { TextSession } from "./useDrawPointer";
 
 interface TextToolInputProps {
   session: TextSession;
   zoom: number;
-  onChange: (text: string) => void;
+  onChange: (text: string, caret: number) => void;
+  /** The caret moved without the text changing. */
+  onCaret: (caret: number) => void;
   onCommit: () => void;
 }
 
 /**
  * Invisible textarea that owns keyboard focus while the Text tool is editing.
  * Because it is an editable element, global tool shortcuts do not fire while
- * typing. Esc commits; so does clicking anywhere outside the canvas and the
+ * typing. Arrow keys, Home / End, Backspace and Delete edit around a caret that the live preview
+ * draws; Esc commits; so does clicking anywhere outside the canvas and the
  * tool options bar.
  */
 export function TextToolInput({
   session,
   zoom,
   onChange,
+  onCaret,
   onCommit,
 }: TextToolInputProps) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const commitRef = useRef(onCommit);
   commitRef.current = onCommit;
+
+  /** Column Up / Down try to keep across short lines. */
+  const goalColumnRef = useRef<number | undefined>(undefined);
+
+  // Keep the textarea's own caret (used by IME / native shortcuts) on the session's caret.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (el.selectionStart !== session.caret || el.selectionEnd !== session.caret) {
+      el.setSelectionRange(session.caret, session.caret);
+    }
+  }, [session.caret, session.text]);
 
   useEffect(() => {
     const focus = () => ref.current?.focus({ preventScroll: true });
@@ -69,9 +86,30 @@ export function TextToolInput({
       spellCheck={false}
       autoCapitalize="off"
       autoComplete="off"
-      onChange={(e) => onChange(e.target.value)}
+      onChange={(e) => {
+        goalColumnRef.current = undefined;
+        onChange(e.target.value, e.target.selectionStart ?? e.target.value.length);
+      }}
+      onSelect={(e) => {
+        const el = e.currentTarget;
+        if (el.selectionStart === el.selectionEnd) onCaret(el.selectionStart);
+      }}
       onKeyDown={(e) => {
         e.stopPropagation();
+        const el = e.currentTarget;
+        const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing;
+        if (plain && el.selectionStart === el.selectionEnd) {
+          const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
+          const goal = vertical ? goalColumnRef.current ?? caretColumn(el.value, el.selectionStart) : undefined;
+          const next = applyCaretKey(el.value, el.selectionStart, e.key, goal);
+          if (next) {
+            e.preventDefault();
+            goalColumnRef.current = vertical ? goal : undefined;
+            if (next.text !== el.value) onChange(next.text, next.caret);
+            else onCaret(next.caret);
+            return;
+          }
+        }
         if (e.key === "Escape") {
           e.preventDefault();
           onCommit();

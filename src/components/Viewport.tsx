@@ -1105,6 +1105,7 @@ export function Viewport() {
               session={drawPointer.textSession}
               zoom={zoom}
               onChange={drawPointer.setTextValue}
+              onCaret={drawPointer.setTextCaret}
               onCommit={drawPointer.commitText}
             />
           )}
