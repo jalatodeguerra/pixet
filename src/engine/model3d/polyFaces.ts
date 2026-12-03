@@ -192,6 +192,110 @@ function mergeTrianglesToQuads(
   return out;
 }
 
+const MAX_QUAD_DP = 12;
+const TRI_COST = 1000;
+const COLLINEAR_QUAD_COST = 1500;
+
+/**
+ * Quad-dominant decomposition of a (possibly slightly non-convex) polygon of 5..12 corners.
+ * Dynamic programming over polygon diagonals: every piece is a triangle or a convex quad and
+ * the cost is (triangle count * 1000) + a shape score (right-angled, planar quads and fat
+ * triangles preferred; quads with a 180 degree corner are heavily penalised). Returns null when
+ * no valid decomposition exists so the caller can fall back to ear clipping.
+ */
+function quadDominantDecompose(pts: ReadonlyArray<P3>): number[][] | null {
+  const n = pts.length;
+  if (n < 5 || n > MAX_QUAD_DP) return null;
+  const normal = polygonNormal(pts);
+  const nn = len(normal);
+  if (nn < 1e-12) return null;
+
+  const pieceCost = (idx: number[]): number => {
+    const p = idx.map((i) => pts[i]);
+    const m = p.length;
+    let collinear = false;
+    for (let k = 0; k < m; k++) {
+      const a = p[(k + m - 1) % m];
+      const b = p[k];
+      const c = p[(k + 1) % m];
+      const t = turn(a, b, c, normal);
+      const scale = len(sub(b, a)) * len(sub(c, b)) * nn;
+      if (scale < 1e-18) return Infinity;
+      if (t < -1e-6 * scale) return Infinity; // reflex
+      if (t <= 1e-4 * scale) {
+        if (m === 3) return Infinity;
+        collinear = true;
+      }
+    }
+    // No other polygon corner may sit inside the piece (matters for non-convex polygons).
+    const tris: number[][] = m === 3 ? [[0, 1, 2]] : [[0, 1, 2], [0, 2, 3]];
+    for (let o = 0; o < n; o++) {
+      if (idx.includes(o)) continue;
+      for (const t of tris) {
+        if (pointInTriangle(pts[o], p[t[0]], p[t[1]], p[t[2]], normal)) return Infinity;
+      }
+    }
+    if (m === 3) {
+      const e0 = sub(p[1], p[0]);
+      const e1 = sub(p[2], p[1]);
+      const e2 = sub(p[0], p[2]);
+      const area = len(cross(e0, e1)) / 2;
+      const sq = dot(e0, e0) + dot(e1, e1) + dot(e2, e2);
+      return TRI_COST + (1 - (4 * Math.sqrt(3) * area) / (sq + 1e-12));
+    }
+    let angle = 0;
+    let minL = Infinity;
+    let maxL = 0;
+    for (let k = 0; k < 4; k++) {
+      const a = sub(p[k], p[(k + 3) % 4]);
+      const b = sub(p[(k + 1) % 4], p[k]);
+      angle += Math.abs(dot(a, b)) / (len(a) * len(b));
+      minL = Math.min(minL, len(b));
+      maxL = Math.max(maxL, len(b));
+    }
+    const nrm = polygonNormal(p);
+    const nl = len(nrm);
+    let planar = 0;
+    for (const t of tris) {
+      const tn = polygonNormal(t.map((k) => p[k]));
+      const c = dot(tn, nrm) / (len(tn) * nl + 1e-18);
+      if (c < 0.7) return Infinity;
+      planar += (1 - c) * 10;
+    }
+    return angle / 4 + (1 - minL / (maxL + 1e-12)) * 0.5 + planar + (collinear ? COLLINEAR_QUAD_COST : 0);
+  };
+
+  // best[i][j]: cost + pieces of the sub-polygon i..j closed by the diagonal j -> i.
+  const memo = new Map<number, { cost: number; pieces: number[][] } | null>();
+  const solve = (i: number, j: number): { cost: number; pieces: number[][] } | null => {
+    if (j - i < 2) return { cost: 0, pieces: [] };
+    const key = i * 64 + j;
+    if (memo.has(key)) return memo.get(key) ?? null;
+    let best: { cost: number; pieces: number[][] } | null = null;
+    const consider = (piece: number[], subs: Array<[number, number]>) => {
+      const c0 = pieceCost(piece);
+      if (c0 === Infinity) return;
+      let cost = c0;
+      let pieces: number[][] = [piece];
+      for (const [a, b] of subs) {
+        const r = solve(a, b);
+        if (!r) return;
+        cost += r.cost;
+        pieces = pieces.concat(r.pieces);
+      }
+      if (!best || cost < best.cost - 1e-9) best = { cost, pieces };
+    };
+    for (let k = i + 1; k < j; k++) {
+      consider([i, k, j], [[i, k], [k, j]]);
+      for (let l = k + 1; l < j; l++) consider([i, k, l, j], [[i, k], [k, l], [l, j]]);
+    }
+    memo.set(key, best);
+    return best;
+  };
+  const r = solve(0, n - 1);
+  return r ? r.pieces : null;
+}
+
 function dedupeCorners(corners: ReadonlyArray<PolyCorner>): PolyCorner[] {
   const out: PolyCorner[] = [];
   for (const c of corners) {
@@ -222,7 +326,7 @@ export function polygonToFaces(
     const bad = [0, 1, 2, 3].some((i) => isCollinear(pts[i], pts[(i + 1) % 4], pts[(i + 2) % 4]));
     polys = bad ? mergeTrianglesToQuads(triangulate(pts), pts) : [[0, 1, 2, 3]];
   } else {
-    polys = mergeTrianglesToQuads(triangulate(pts), pts);
+    polys = quadDominantDecompose(pts) ?? mergeTrianglesToQuads(triangulate(pts), pts);
   }
   const faces: PolyFace[] = [];
   for (const poly of polys) {

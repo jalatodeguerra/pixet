@@ -44,7 +44,6 @@ import {
   mergeVertices,
   mirrorNode,
   recalculateOutwardNormals,
-  selectEdgeLoop,
   separateSelectedFaces,
   subdivideFacesOrLoopCut,
   weldVerticesByDistance,
@@ -105,7 +104,14 @@ import { ModifierPanel } from "./ModifierPanel";
 import { SpriteObjectPanel } from "./SpriteObjectPanel";
 import { addSpriteFromDraw } from "./spriteObjects";
 import { startModelModal } from "./modelOperators";
-import { spinSelected, subdivideSmoothSelected } from "../../engine/model3d/editMode";
+import { edgeLoop } from "../../engine/model3d/quadOps";
+import {
+  selectFacesBySidesAction,
+  spinSelected,
+  subdivideSmoothSelected,
+  triangulateSelected,
+  trisToQuadsSelected,
+} from "../../engine/model3d/editMode";
 import { OutlinerSplitter } from "./OutlinerSplitter";
 import { ColorPalettePanel } from "../draw/ColorPalettePanel";
 import { downloadExportedModelAction, type ExportScalePreset } from "./three/modelExporter";
@@ -1235,7 +1241,7 @@ export function Model3DSidebar() {
           <span className="mode-hint">
             {engine.selectionGranularity === "object"
               ? "Object Mode — Tab enters Edit Mode. G / R / S grab, rotate, scale; B box select; Shift+D duplicate; Ctrl+J join; F3 search."
-              : "Edit Mode — 1/2/3 vertex/edge/face · G/R/S transform · E extrude · I inset · Ctrl+B bevel · Ctrl+R interactive loop cut (wheel = cuts) · K knife · G G / Shift+V edge / vertex slide · M merge · F fill · P separate · Shift+D duplicate · H hide (Shift+H unselected, Alt+H reveal) · L / Ctrl+L select linked · Ctrl+Numpad +/- grow/shrink · Ctrl+click path · A all · X delete · F3 search (Spin, Subdivide Smooth) · Tab exits."}
+              : "Edit Mode — 1/2/3 vertex/edge/face · G/R/S transform · E extrude · I inset · Ctrl+B bevel · Ctrl+R interactive loop cut (wheel = cuts) · K knife · G G / Shift+V edge / vertex slide · M merge · F fill · P separate · Shift+D duplicate · H hide (Shift+H unselected, Alt+H reveal) · L / Ctrl+L select linked · Ctrl+Numpad +/- grow/shrink · Ctrl+click path · A all · X delete · Alt+J tris to quads · Alt/Ctrl+Alt+click edge loop / ring (face loop in Face mode) · F3 search (Spin, Subdivide Smooth, Triangulate, Select Quads) · Tab exits."}
           </span>
 </PropSection>)}
 {activeTab === "data" && studio3d.subMode === "model" && (
@@ -1388,6 +1394,38 @@ export function Model3DSidebar() {
                     onClick={subdivideSmoothSelected}
                   >
                     Smooth
+                  </button>
+                  <button
+                    type="button"
+                    className="m3d-btn-compact"
+                    title="Tris to Quads (Alt+J): join adjacent triangle pairs in the selection (or the whole mesh); angle limits stay editable in Last Operation"
+                    onClick={trisToQuadsSelected}
+                  >
+                    Tris to Quads
+                  </button>
+                  <button
+                    type="button"
+                    className="m3d-btn-compact"
+                    title="Triangulate Faces (F3): split the selected quads (or every quad) in two. Ctrl+T flips a quad's diagonal instead"
+                    onClick={triangulateSelected}
+                  >
+                    Triangulate
+                  </button>
+                  <button
+                    type="button"
+                    className="m3d-btn-compact"
+                    title="Select Triangles: faces by sides = 3"
+                    onClick={() => selectFacesBySidesAction(3)}
+                  >
+                    Sel. Tris
+                  </button>
+                  <button
+                    type="button"
+                    className="m3d-btn-compact"
+                    title="Select Quads: faces by sides = 4"
+                    onClick={() => selectFacesBySidesAction(4)}
+                  >
+                    Sel. Quads
                   </button>
                 </div>
               </div>
@@ -1620,7 +1658,7 @@ export function Model3DSidebar() {
                     if (selEdges.length === 0 || !activeNode.mesh) return;
                     const loopSet = new Map<string, [number, number]>();
                     for (const ed of selEdges) {
-                      for (const le of selectEdgeLoop(activeNode.mesh, ed)) {
+                      for (const le of edgeLoop(activeNode.mesh, ed)) {
                         loopSet.set(`${le[0]}:${le[1]}`, le);
                       }
                     }

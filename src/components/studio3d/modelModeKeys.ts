@@ -1,4 +1,5 @@
 import {
+  trisToQuadsSelected,
   deselectAllElements,
   fillOrBridgeSelectedElements,
   growOrShrinkSelection,
@@ -58,6 +59,7 @@ function start(kind: ModalRequestKind): void {
  *   P             separate selection            Ctrl+J      join objects (Object Mode)
  *   Shift+D       duplicate + grab (Esc keeps the duplicate; Object Mode duplicates objects)
  *   H / Shift+H   hide selected / unselected    Alt+H       reveal hidden
+ *   Alt+J         tris to quads (selected faces, or the whole mesh; options in Last Operation)
  *   L             select linked under cursor    Ctrl+L      select linked from selection
  *   Ctrl+Numpad+  grow selection                Ctrl+Numpad-  shrink selection
  *   O / Alt+O     proportional editing on / off / connected only (Edit Mode; header: falloff)
@@ -71,7 +73,8 @@ function start(kind: ModalRequestKind): void {
  *   F3            operator search (also: Spin, Subdivide Smooth) (Edit / Object Mode operators, Enter runs)
  *
  * Mouse (Edit Mode): click selects, Shift+click toggles, Ctrl+click selects the shortest
- * path from the active element, Alt+click on an edge selects its loop.
+ * path from the active element, Alt+click on an edge selects its loop (Face mode: the face loop through quads),
+ * Ctrl+Alt+click on an edge selects its ring.
  * Ctrl+= / Ctrl+- stay app zoom, so grow / shrink are numpad-only.
  */
 export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
@@ -111,6 +114,12 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
   }
 
   // Alt+H reveals hidden geometry (e.code: Alt composes a different e.key on some layouts).
+  if (e.altKey && !ctrl && !e.shiftKey && e.code === "KeyJ" && edit) {
+    e.preventDefault();
+    if (!e.repeat) trisToQuadsSelected();
+    return true;
+  }
+
   if (e.altKey && !ctrl && !e.shiftKey && e.code === "KeyH" && edit) {
     e.preventDefault();
     if (!e.repeat) revealHiddenElements();
