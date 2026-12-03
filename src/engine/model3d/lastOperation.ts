@@ -4,6 +4,7 @@ import { clonePolyMeshData } from "./Model3DEngine.ts";
 import { applyEdgeRingCut, findEdgeRing, MAX_LOOP_CUTS } from "./loopCut.ts";
 import { bevelEdges, bevelVertices, extrudeFaces, insetFaces } from "./meshOps.ts";
 import { mutateModel3D } from "./model3dActions.ts";
+import { facesFromSelection, trisToQuads, TRIS_TO_QUADS_DEFAULTS } from "./quadOps.ts";
 import type { ElementSelection } from "./meshSelect.ts";
 import { MAX_SPIN_STEPS, profileCentroid, spinAxisFromIndex, spinEdges, spinProfileEdges, SPIN_AXIS_LABELS, SPIN_CENTER_LABELS } from "./spin.ts";
 import type { PolyMeshData, SelectionGranularity, Vec3 } from "./types.ts";
@@ -14,7 +15,7 @@ import type { PolyMeshData, SelectionGranularity, Vec3 } from "./types.ts";
  * operator and re-runs it from the pre-op state with the new numbers.
  */
 
-export type LastOpKind = "extrude" | "inset" | "bevel" | "loopCut" | "spin";
+export type LastOpKind = "extrude" | "inset" | "bevel" | "loopCut" | "spin" | "trisToQuads";
 
 export interface LastOpField {
   key: string;
@@ -47,6 +48,12 @@ export const LAST_OP_FIELDS: Record<LastOpKind, LastOpField[]> = {
     { key: "axis", label: "Axis", step: 1, min: 0, max: 2, integer: true, unit: "", options: SPIN_AXIS_LABELS },
     { key: "center", label: "Center", step: 1, min: 0, max: 1, integer: true, unit: "", options: SPIN_CENTER_LABELS },
   ],
+  trisToQuads: [
+    { key: "faceAngle", label: "Max Face Angle", step: 5, min: 0, max: 180, unit: "deg" },
+    { key: "shapeAngle", label: "Max Shape Angle", step: 5, min: 0, max: 180, unit: "deg" },
+    { key: "compareUvs", label: "Compare UVs", step: 1, min: 0, max: 1, integer: true, unit: "", options: ["Off", "On"] },
+    { key: "compareMaterials", label: "Compare Materials", step: 1, min: 0, max: 1, integer: true, unit: "", options: ["Off", "On"] },
+  ],
 };
 
 export const LAST_OP_TITLES: Record<LastOpKind, string> = {
@@ -55,6 +62,7 @@ export const LAST_OP_TITLES: Record<LastOpKind, string> = {
   bevel: "Bevel",
   loopCut: "Loop Cut",
   spin: "Spin",
+  trisToQuads: "Tris to Quads",
 };
 
 
@@ -63,7 +71,16 @@ export type LastOpParams = Record<string, number>;
 /** Per-node data some operators need to re-run (the spin centre "Origin" is the node pivot). */
 export interface LastOpContext {
   pivot?: Vec3;
+  /** Edit Mode hidden face ids (excluded when an operator works on the whole mesh). */
+  hidden?: ReadonlySet<string>;
 }
+
+export const TRIS_TO_QUADS_PARAMS: LastOpParams = {
+  faceAngle: TRIS_TO_QUADS_DEFAULTS.faceAngle,
+  shapeAngle: TRIS_TO_QUADS_DEFAULTS.shapeAngle,
+  compareUvs: 1,
+  compareMaterials: 1,
+};
 
 export const SPIN_DEFAULTS: LastOpParams = { steps: 12, angle: 360, axis: 1, center: 0 };
 
@@ -83,6 +100,21 @@ export function applyLastOperation(
   ctx: LastOpContext = {}
 ): LastOpResult | null {
   const none: ElementSelection = { vertices: [], edges: [], faces: [] };
+  if (kind === "trisToQuads") {
+    const picked = facesFromSelection(mesh, granularity, sel);
+    const ids = picked ?? mesh.faces.filter((f) => !ctx.hidden?.has(f.id)).map((f) => f.id);
+    const res = trisToQuads(mesh, ids, {
+      faceAngle: params.faceAngle,
+      shapeAngle: params.shapeAngle,
+      compareUvs: Math.round(params.compareUvs ?? 1) === 1,
+      compareMaterials: Math.round(params.compareMaterials ?? 1) === 1,
+    });
+    if (res.mergedCount === 0) return null;
+    // Merged quads plus whatever triangles stayed selected.
+    const present = new Set(res.mesh.faces.map((f) => f.id));
+    const keep = ids.filter((id) => present.has(id));
+    return { mesh: res.mesh, granularity: "face", selection: { ...none, faces: keep } };
+  }
   if (kind === "spin") {
     const profile = spinProfileEdges(mesh, granularity, sel);
     if (profile.length === 0) return null;
@@ -201,7 +233,7 @@ export function rerunLastOperation(params: LastOpParams): boolean {
       op.granularity,
       op.selection,
       merged,
-      { pivot: node.transform.pivot }
+      { pivot: node.transform.pivot, hidden: new Set(m.hiddenFaces[op.nodeId] ?? []) }
     );
     if (!res) return;
     ok = true;

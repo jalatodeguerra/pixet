@@ -111,6 +111,21 @@ function buildCageWireGeometry(
 }
 
 /**
+ * Object Mode outline / Wireframe overlay edges: the face boundary edges of the displayed mesh
+ * (deduped, like the Edit Mode cage wire), so a non-planar quad does not show its triangulation
+ * diagonal. Cuboids (no polygon mesh) keep the angle-based EdgesGeometry.
+ */
+function buildDisplayEdgesGeometry(
+  displayMesh: PolyMeshData | undefined,
+  pivot: Vec3,
+  ppu: number,
+  fallback: THREE.BufferGeometry
+): THREE.BufferGeometry {
+  if (!displayMesh) return new THREE.EdgesGeometry(fallback, 1);
+  return buildCageWireGeometry(displayMesh, pivot, ppu);
+}
+
+/**
  * Builds the base-mesh (cage) picking proxy (+ optional visible wire) for a node whose displayed
  * mesh is a modifier-evaluated result. Face ids / tri mapping refer to `node.mesh`.
  */
@@ -828,7 +843,12 @@ export function syncModel3DScene(
       if (drawnByEditOverlay) {
         // Edit Mode: the viewport overlay draws the wire + dots for this node.
       } else if (selectedSet.has(node.id)) {
-        const edgesGeo = new THREE.EdgesGeometry(built.geometry, 1);
+        const edgesGeo = buildDisplayEdgesGeometry(
+          displayMesh && viewMesh(node, displayMesh),
+          node.transform.pivot,
+          ppu,
+          built.geometry
+        );
         const edgesMat = new THREE.LineBasicMaterial({
           color: node.id === engine.activeNodeId ? 0x4c8bf5 : 0x7aa7f7,
           depthTest: true,
@@ -838,7 +858,12 @@ export function syncModel3DScene(
         edges.renderOrder = 2;
         mesh.add(edges);
       } else if (opts.wireframeOverlay) {
-        const edgesGeo = new THREE.EdgesGeometry(built.geometry, 1);
+        const edgesGeo = buildDisplayEdgesGeometry(
+          displayMesh && viewMesh(node, displayMesh),
+          node.transform.pivot,
+          ppu,
+          built.geometry
+        );
         const edgesMat = new THREE.LineBasicMaterial({
           color: 0x3b4454,
           transparent: true,
@@ -988,7 +1013,7 @@ export function updateMeshNodeGeometryInPlace(
       oldWire?.dispose();
     } else if (child instanceof THREE.LineSegments && child.userData?.isOverlayHelper) {
       const oldEdges = child.geometry;
-      child.geometry = new THREE.EdgesGeometry(built.geometry, 1);
+      child.geometry = buildDisplayEdgesGeometry(viewMesh(node, displayMesh), node.transform.pivot, safePpu, built.geometry);
       oldEdges?.dispose();
     }
   }

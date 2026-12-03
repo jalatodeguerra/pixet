@@ -144,12 +144,61 @@ test("knife path with a bend inside the face keeps the mesh closed", () => {
   assert.equal(eulerCharacteristic(res.mesh), 2);
 });
 
-test("knife path that ends inside a face does not split it", () => {
+function topPieces(m: PolyMeshData) {
+  return m.faces.filter((f) => f.id === "top" || f.id.startsWith("top-k"));
+}
+
+test("knife path that enters a quad and stops in the middle still splits it", () => {
   const m = cube();
   const res = knifeCut(m, [orthoSegment([-1, 0, 1], [0.3, 0, 1])], { allowedFaces: new Set(["top"]) });
-  assert.equal(res.cutFaceCount, 0);
+  assert.equal(res.cutFaceCount, 1);
+  // Straight cut: the collinear interior end point is dropped, so the quad splits into two quads.
+  assert.equal(topPieces(res.mesh).length, 2);
+  assert.ok(topPieces(res.mesh).every((f) => f.verts.length === 4));
+  // Entry edge vertex + extension vertex on the far edge.
+  assert.equal(res.newVertexCount, 2);
+  assert.ok(res.mesh.vertices.slice(8).some((v) => Math.abs(v[0] - 1) < 1e-9 && Math.abs(v[1]) < 1e-9 && v[2] === 1));
   assertWatertight(res.mesh);
   assert.ok(Math.abs(totalArea(res.mesh) - 24) < 1e-6);
+  // The neighbour across the far edge received the extension vertex on its ring.
+  const east = res.mesh.faces.filter((f) => f.id.startsWith("east"));
+  assert.ok(east.some((f) => f.verts.length >= 5 || east.length > 1));
+});
+
+test("knife path that starts inside a quad and exits through an edge splits it", () => {
+  const m = cube();
+  const res = knifeCut(m, [orthoSegment([-0.2, 0.1, 1], [1, 0.1, 1])], { allowedFaces: new Set(["top"]) });
+  assert.equal(res.cutFaceCount, 1);
+  // Straight cut: the collinear interior end point is dropped, so the quad splits into two quads.
+  assert.equal(topPieces(res.mesh).length, 2);
+  assert.ok(topPieces(res.mesh).every((f) => f.verts.length === 4));
+  assert.equal(res.newVertexCount, 2);
+  assert.ok(res.mesh.vertices.slice(8).some((v) => Math.abs(v[0] + 1) < 1e-9 && Math.abs(v[1] - 0.1) < 1e-9));
+  assertWatertight(res.mesh);
+  assert.ok(Math.abs(totalArea(res.mesh) - 24) < 1e-6);
+});
+
+test("knife path fully inside a quad is extended both ways and splits it", () => {
+  const m = cube();
+  const res = knifeCut(m, [orthoSegment([-0.3, 0.2, 1], [0.4, 0.2, 1])], { allowedFaces: new Set(["top"]) });
+  assert.equal(res.cutFaceCount, 1);
+  // Straight cut: the collinear interior end point is dropped, so the quad splits into two quads.
+  assert.equal(topPieces(res.mesh).length, 2);
+  assert.ok(topPieces(res.mesh).every((f) => f.verts.length === 4));
+  assert.equal(res.newVertexCount, 2); // two boundary extensions (straight interior ends are dropped)
+  assertWatertight(res.mesh);
+  assert.ok(Math.abs(totalArea(res.mesh) - 24) < 1e-6);
+  assert.equal(eulerCharacteristic(res.mesh), 2);
+});
+
+test("knife path with a bend that stops inside a face extends its last segment straight", () => {
+  const m = cube();
+  const segs = [orthoSegment([-1, 0, 1], [0, 0.4, 1]), orthoSegment([0, 0.4, 1], [0.4, 0.4, 1])];
+  const res = knifeCut(m, segs, { allowedFaces: new Set(["top"]) });
+  assert.equal(res.cutFaceCount, 1);
+  assertWatertight(res.mesh);
+  assert.ok(Math.abs(totalArea(res.mesh) - 24) < 1e-6);
+  assert.ok(res.mesh.vertices.slice(8).some((v) => Math.abs(v[0] - 1) < 1e-9 && Math.abs(v[1] - 0.4) < 1e-9));
 });
 
 test("knife on faces hidden from the camera leaves them unsplit but watertight", () => {

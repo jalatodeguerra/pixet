@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   falloffWeight,
+  objectProportionalWeights,
   proportionalWeights,
   selectionDistances,
   stepProportionalSize,
@@ -227,4 +228,37 @@ test("snap translation lands the source on the target", () => {
   const src: Vec3 = [0, 0, 0];
   const t = snapTranslation(src, [10, 10, 0]);
   assert.deepEqual([src[0] + t[0], src[1] + t[1], src[2] + t[2]], [10, 10, 0]);
+});
+
+test("object proportional weights follow the falloff by distance to the nearest selected origin", () => {
+  const nodes = [
+    { id: "a", position: [0, 0, 0] as [number, number, number] },
+    { id: "near", position: [5, 0, 0] as [number, number, number] },
+    { id: "far", position: [20, 0, 0] as [number, number, number] },
+    { id: "edge", position: [10, 0, 0] as [number, number, number] },
+  ];
+  const w = objectProportionalWeights({ nodes, selected: new Set(["a"]), radius: 10, falloff: "linear" });
+  assert.ok(Math.abs((w.get("near") ?? 0) - 0.5) < 1e-9);
+  assert.equal(w.has("far"), false);
+  assert.equal(w.has("edge"), false); // weight 0 at the radius
+  assert.equal(w.has("a"), false);
+  const c = objectProportionalWeights({ nodes, selected: new Set(["a"]), radius: 10, falloff: "constant" });
+  assert.equal(c.get("near"), 1);
+  // Several selected nodes: the nearest one wins.
+  const m = objectProportionalWeights({ nodes, selected: new Set(["a", "far"]), radius: 20, falloff: "linear" });
+  assert.ok(Math.abs((m.get("edge") ?? 0) - 0.5) < 1e-9); // 10 from both
+  assert.equal(objectProportionalWeights({ nodes, selected: new Set(), radius: 10, falloff: "linear" }).size, 0);
+});
+
+test("object proportional weights skip locked nodes and nodes that follow a transformed ancestor", () => {
+  const nodes = [
+    { id: "sel", position: [0, 0, 0] as [number, number, number] },
+    { id: "child", parentId: "sel", position: [1, 0, 0] as [number, number, number] },
+    { id: "locked", locked: true, position: [1, 0, 0] as [number, number, number] },
+    { id: "p", position: [2, 0, 0] as [number, number, number] },
+    { id: "pc", parentId: "p", position: [2, 1, 0] as [number, number, number] },
+    { id: "gc", parentId: "pc", position: [2, 2, 0] as [number, number, number] },
+  ];
+  const w = objectProportionalWeights({ nodes, selected: new Set(["sel"]), radius: 10, falloff: "linear" });
+  assert.deepEqual([...w.keys()], ["p"]);
 });

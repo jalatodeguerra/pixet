@@ -23,7 +23,9 @@ export type PrimitiveKind =
   | "cylinder"
   | "cone"
   | "pyramid"
-  | "icosphere";
+  | "icosphere"
+  | "uvSphere"
+  | "quadSphere";
 
 export type StarterTemplateKind =
   | "chibi16"
@@ -60,6 +62,8 @@ export const PRIMITIVE_CATALOG: ReadonlyArray<{
   { kind: "cone", label: "Cone", defaultSizePx: [16, 16, 16] },
   { kind: "pyramid", label: "Pyramid", defaultSizePx: [16, 16, 16] },
   { kind: "icosphere", label: "Icosphere", defaultSizePx: [16, 16, 16] },
+  { kind: "uvSphere", label: "UV Sphere", defaultSizePx: [16, 16, 16] },
+  { kind: "quadSphere", label: "Quad Sphere", defaultSizePx: [16, 16, 16] },
 ];
 
 export const STARTER_TEMPLATE_CATALOG: ReadonlyArray<{
@@ -395,10 +399,11 @@ export function buildCylinderMesh(
     const z = -hz * Math.sin(theta);
     vertices.push(vec3Clean(x, sy, z));
   }
+  const hasCenter = segments > 4;
   const botCenterIdx = vertices.length;
-  vertices.push([0, 0, 0]);
+  if (hasCenter) vertices.push([0, 0, 0]);
   const topCenterIdx = vertices.length;
-  vertices.push(vec3Clean(0, sy, 0));
+  if (hasCenter) vertices.push(vec3Clean(0, sy, 0));
 
   const faces: PolyFace[] = [];
   const capUvs: Vec2[] = [];
@@ -432,29 +437,53 @@ export function buildCylinderMesh(
         materialId
       )
     );
-
-    // Top fan triangle
-    faces.push(
-      makeFace(
-        `cyl-top-${i}`,
-        [topCenterIdx, segments + i, segments + next],
-        [centerUv, capUvs[i], capUvs[next]],
-        materialId
-      )
-    );
-
-    // Bottom fan triangle
-    faces.push(
-      makeFace(
-        `cyl-bot-${i}`,
-        [botCenterIdx, next, i],
-        [centerUv, capUvs[next], capUvs[i]],
-        materialId
-      )
-    );
   }
 
+  pushCapFaces(faces, "cyl-top", topCenterIdx, segments, segments, capUvs, centerUv, materialId, false);
+  pushCapFaces(faces, "cyl-bot", botCenterIdx, 0, segments, capUvs, centerUv, materialId, true);
+
   return { vertices, faces };
+}
+
+/**
+ * Quad-fan disc cap: each quad is the centre plus three consecutive rim vertices (an odd segment
+ * count leaves one triangle). Rings of 3 / 4 segments become a single tri / quad with no centre
+ * vertex (a centre quad over 180 degrees would be degenerate); builders skip the centre then.
+ * `ringStart` is the index of rim vertex 0; `flip` reverses the winding (bottom caps).
+ */
+function pushCapFaces(
+  faces: PolyFace[],
+  idPrefix: string,
+  centerIdx: number,
+  ringStart: number,
+  segments: number,
+  capUvs: Vec2[],
+  centerUv: Vec2,
+  materialId: string,
+  flip: boolean
+): void {
+  const rim = (i: number) => ringStart + (i % segments);
+  const emit = (k: number, corners: number[]) => {
+    // corners: indices into the rim (ring positions) with -1 meaning the centre.
+    let ordered = corners;
+    if (flip) ordered = [...corners].reverse();
+    const verts = ordered.map((c) => (c < 0 ? centerIdx : rim(c)));
+    const uvs = ordered.map((c) => (c < 0 ? centerUv : capUvs[c % segments]));
+    faces.push(makeFace(`${idPrefix}-${k}`, verts, uvs, materialId));
+  };
+  if (segments <= 4) {
+    // Centre quads would be flat (180 degrees) or the cap is already a single polygon.
+    if (segments === 4) emit(0, [0, 1, 2, 3]);
+    else emit(0, [0, 1, 2]);
+    return;
+  }
+  let k = 0;
+  let i = 0;
+  while (i + 2 <= segments) {
+    emit(k++, [-1, i, i + 1, i + 2]);
+    i += 2;
+  }
+  if (i < segments) emit(k++, [-1, i, i + 1]);
 }
 
 export function buildConeMesh(
@@ -473,7 +502,7 @@ export function buildConeMesh(
     vertices.push(vec3Clean(hx * Math.cos(theta), 0, -hz * Math.sin(theta)));
   }
   const botCenterIdx = vertices.length;
-  vertices.push([0, 0, 0]);
+  if (segments > 4) vertices.push([0, 0, 0]);
   const apexIdx = vertices.length;
   vertices.push(vec3Clean(0, sy, 0));
 
@@ -504,15 +533,9 @@ export function buildConeMesh(
       )
     );
 
-    faces.push(
-      makeFace(
-        `cone-bot-${i}`,
-        [botCenterIdx, next, i],
-        [centerUv, capUvs[next], capUvs[i]],
-        materialId
-      )
-    );
   }
+
+  pushCapFaces(faces, "cone-bot", botCenterIdx, 0, segments, capUvs, centerUv, materialId, true);
 
   return { vertices, faces };
 }
@@ -731,6 +754,12 @@ export function createPrimitiveNode(
       break;
     case "icosphere":
       mesh = buildIcosphereMesh(sx, sy, sz, materialId);
+      break;
+    case "uvSphere":
+      mesh = buildUvSphereMesh(sx, sy, sz, segments, Math.max(2, Math.round(segments / 2)), materialId);
+      break;
+    case "quadSphere":
+      mesh = buildQuadSphereMesh(sx, sy, sz, Math.max(1, Math.round(segments / 4)), materialId);
       break;
   }
 
@@ -1115,7 +1144,8 @@ function buildLatLongMesh(
   rings: number,
   materialId: string,
   idPrefix: string,
-  capsuleRadiusY?: number
+  capsuleRadiusY?: number,
+  latLongUv = false
 ): PolyMeshData {
   const seg = Math.max(3, Math.round(segments));
   const ringCount = Math.max(2, Math.round(rings));
@@ -1171,12 +1201,22 @@ function buildLatLongMesh(
       const c = at(ri + 1, s + 1);
       const d = at(ri + 1, s);
       let verts: number[];
-      if (poleIdx[ri] !== null) verts = [a, c, d];
-      else if (poleIdx[ri + 1] !== null) verts = [a, b, d];
-      else verts = [a, b, c, d];
-      faces.push(
-        makeFace(`${idPrefix}-${ri}-${s}`, verts, verts.map(uvOf), materialId)
-      );
+      // [ring, s] per corner (s unwrapped so the seam column reaches u = sx).
+      let corners: Array<[number, number]>;
+      if (poleIdx[ri] !== null) {
+        verts = [a, c, d];
+        corners = [[ri, s + 0.5], [ri + 1, s + 1], [ri + 1, s]];
+      } else if (poleIdx[ri + 1] !== null) {
+        verts = [a, b, d];
+        corners = [[ri, s], [ri, s + 1], [ri + 1, s + 0.5]];
+      } else {
+        verts = [a, b, c, d];
+        corners = [[ri, s], [ri, s + 1], [ri + 1, s + 1], [ri + 1, s]];
+      }
+      const uvs = latLongUv
+        ? corners.map(([r, sc]) => uvClean((sc / seg) * sx, sy - rows[r].y))
+        : verts.map(uvOf);
+      faces.push(makeFace(`${idPrefix}-${ri}-${s}`, verts, uvs, materialId));
     }
   }
   return { vertices, faces };
@@ -1191,6 +1231,95 @@ export function buildSphereMesh(
   materialId: string
 ): PolyMeshData {
   return buildLatLongMesh(sx, sy, sz, segments, rings, materialId, "sph");
+}
+
+/**
+ * Blender-style UV sphere: quads everywhere except triangle fans at the two poles. UVs are an
+ * equirectangular layout over the sx x sy texture rectangle (the seam column is split per corner).
+ */
+export function buildUvSphereMesh(
+  sx: number,
+  sy: number,
+  sz: number,
+  segments: number,
+  rings: number,
+  materialId: string
+): PolyMeshData {
+  return buildLatLongMesh(sx, sy, sz, segments, rings, materialId, "uvsph", undefined, true);
+}
+
+/**
+ * Quad sphere ("spherified cube"): a cube subdivided `subdivisions` times per half side and
+ * projected onto the ellipsoid, so every face is a quad and there are no poles. UVs follow the
+ * Box-UV net used by cuboids (applyBoxUvLayout): each cube side maps its grid onto that side's
+ * net rectangle.
+ */
+export function buildQuadSphereMesh(
+  sx: number,
+  sy: number,
+  sz: number,
+  subdivisions: number,
+  materialId: string
+): PolyMeshData {
+  const n = Math.max(1, Math.round(subdivisions));
+  const N = 2 * n; // integer cube coordinates run -n..n
+  const dx = sx;
+  const dy = sy;
+  const dz = sz;
+  // [normal, right, up] chosen so right x up = normal (outward CCW), image-up = up.
+  type Side = { n: Vec3; r: Vec3; u: Vec3; rect: [number, number, number, number]; name: string };
+  const sides: Side[] = [
+    { name: "up", n: [0, 1, 0], r: [1, 0, 0], u: [0, 0, -1], rect: [dz, 0, dz + dx, dz] },
+    { name: "down", n: [0, -1, 0], r: [1, 0, 0], u: [0, 0, 1], rect: [dz + dx, 0, dz + 2 * dx, dz] },
+    { name: "west", n: [-1, 0, 0], r: [0, 0, 1], u: [0, 1, 0], rect: [0, dz, dz, dz + dy] },
+    { name: "north", n: [0, 0, -1], r: [-1, 0, 0], u: [0, 1, 0], rect: [dz, dz, dz + dx, dz + dy] },
+    { name: "east", n: [1, 0, 0], r: [0, 0, -1], u: [0, 1, 0], rect: [dz + dx, dz, 2 * dz + dx, dz + dy] },
+    { name: "south", n: [0, 0, 1], r: [1, 0, 0], u: [0, 1, 0], rect: [2 * dz + dx, dz, 2 * dz + 2 * dx, dz + dy] },
+  ];
+  const vertices: Vec3[] = [];
+  const vertIndex = new Map<string, number>();
+  const cubePoint = (side: Side, i: number, j: number): [number, number, number] => [
+    side.n[0] * n + side.r[0] * (i - n) + side.u[0] * (j - n),
+    side.n[1] * n + side.r[1] * (i - n) + side.u[1] * (j - n),
+    side.n[2] * n + side.r[2] * (i - n) + side.u[2] * (j - n),
+  ];
+  const vertexOf = (c: [number, number, number]): number => {
+    const key = c.join(",");
+    const hit = vertIndex.get(key);
+    if (hit !== undefined) return hit;
+    const x = c[0] / n;
+    const y = c[1] / n;
+    const z = c[2] / n;
+    const px = x * Math.sqrt(Math.max(0, 1 - (y * y) / 2 - (z * z) / 2 + (y * y * z * z) / 3));
+    const py = y * Math.sqrt(Math.max(0, 1 - (x * x) / 2 - (z * z) / 2 + (x * x * z * z) / 3));
+    const pz = z * Math.sqrt(Math.max(0, 1 - (x * x) / 2 - (y * y) / 2 + (x * x * y * y) / 3));
+    vertices.push(vec3Clean((px * sx) / 2, sy / 2 + (py * sy) / 2, (pz * sz) / 2));
+    vertIndex.set(key, vertices.length - 1);
+    return vertices.length - 1;
+  };
+  const faces: PolyFace[] = [];
+  for (const side of sides) {
+    const [rx0, ry0, rx1, ry1] = side.rect;
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        const corners: Array<[number, number]> = [
+          [i, j],
+          [i + 1, j],
+          [i + 1, j + 1],
+          [i, j + 1],
+        ];
+        faces.push(
+          makeFace(
+            `qsph-${side.name}-${i}-${j}`,
+            corners.map(([a, b]) => vertexOf(cubePoint(side, a, b))),
+            corners.map(([a, b]) => uvClean(rx0 + (a / N) * (rx1 - rx0), ry0 + (1 - b / N) * (ry1 - ry0))),
+            materialId
+          )
+        );
+      }
+    }
+  }
+  return { vertices, faces };
 }
 
 /** Capsule: hemispherical caps of radius min(sx, sz)/2 joined by a straight wall. */

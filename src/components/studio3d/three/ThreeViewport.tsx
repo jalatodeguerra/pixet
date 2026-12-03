@@ -11,6 +11,7 @@ import {
   isDepthVisible,
   pickNearestSegment,
   pickNearestVertex,
+  pointSegmentDistance,
   toggleInList,
   type MaybeScreenPoint,
 } from "../../../engine/model3d/pickSubElements";
@@ -39,9 +40,9 @@ import { clonePolyMeshData } from "../../../engine/model3d/Model3DEngine";
 import {
   collectAffectedVertexIndices,
   computeVerticesCentroid,
-  selectEdgeLoop,
   transformMeshVertices,
 } from "../../../engine/model3d/meshOps";
+import { edgeLoop, edgeRing, faceLoop } from "../../../engine/model3d/quadOps";
 import { getEvaluatedMesh } from "../../../engine/model3d/modifiers";
 import { snapToGrid } from "../../../engine/model3d/quatMath";
 import {
@@ -2201,6 +2202,48 @@ export function ThreeViewport() {
     if (pick.kind === "face") {
       const prev = engine.selectedFaces[node.id] ?? [];
       const anchor = prev[prev.length - 1];
+      if (e.altKey) {
+        // Alt+click: face loop through quads, across the face edge nearest the cursor.
+        const f = vis.faces.find((x) => x.id === pick.id);
+        let loop: string[] = [pick.id];
+        if (f) {
+          const ppu = Math.max(1, engine.pixelsPerUnit);
+          const { vertices } = collectSelectedSubObjectPositions(node, obj, ppu);
+          const cx = e.clientX - rect.left;
+          const cy = e.clientY - rect.top;
+          let bestEdge: [number, number] | null = null;
+          let bestDist = Infinity;
+          for (let i = 0; i < f.verts.length; i++) {
+            const a = f.verts[i];
+            const b = f.verts[(i + 1) % f.verts.length];
+            const pa = vertices[a]?.clone().project(cam);
+            const pb = vertices[b]?.clone().project(cam);
+            if (!pa || !pb) continue;
+            const d = pointSegmentDistance(
+              cx,
+              cy,
+              ((pa.x + 1) / 2) * rect.width,
+              ((1 - pa.y) / 2) * rect.height,
+              ((pb.x + 1) / 2) * rect.width,
+              ((1 - pb.y) / 2) * rect.height
+            ).dist;
+            if (d < bestDist) {
+              bestDist = d;
+              bestEdge = [a, b];
+            }
+          }
+          if (bestEdge) loop = faceLoop(vis, pick.id, bestEdge);
+          if (loop.length <= 1 && f.verts.length === 3) {
+            useEditorStore.getState().setStatusMessage("Face loops run through quads and stop at triangles");
+          }
+        }
+        engine.selectedFaces[node.id] = e.shiftKey
+          ? loop.every((id) => prev.includes(id))
+            ? prev.filter((id) => !loop.includes(id))
+            : [...prev, ...loop.filter((id) => !prev.includes(id))]
+          : loop;
+        return true;
+      }
       if (ctrl && anchor !== undefined) {
         const path = shortestFacePath(vis, anchor, pick.id);
         engine.selectedFaces[node.id] = path
@@ -2233,14 +2276,19 @@ export function ThreeViewport() {
     const has = (list: ReadonlyArray<readonly [number, number]>, ed: readonly [number, number]) =>
       list.some(([a, b]) => edgeKey(a, b) === edgeKey(ed[0], ed[1]));
     const anchor = prev[prev.length - 1];
-    if (ctrl && anchor) {
+    if (ctrl && !e.altKey && anchor) {
       const path = shortestEdgePath(vis, anchor, picked);
       if (!path) useEditorStore.getState().setStatusMessage("No connected path to that edge");
       const add = path ?? [picked];
       engine.selectedEdges[node.id] = [...prev, ...add.filter((ed) => !has(prev, ed))];
       return true;
     }
-    const group: Array<[number, number]> = e.altKey ? selectEdgeLoop(vis, picked) : [picked];
+    // Alt = edge loop (straight through valence-4 vertices), Ctrl+Alt = edge ring (parallel edges across quads).
+    const group: Array<[number, number]> = e.altKey
+      ? ctrl
+        ? edgeRing(vis, picked)
+        : edgeLoop(vis, picked)
+      : [picked];
     if (e.shiftKey) {
       const allIn = group.every((ed) => has(prev, ed));
       engine.selectedEdges[node.id] = allIn
@@ -2476,7 +2524,9 @@ export function ThreeViewport() {
           }
           if (bestEdge) {
             const loopOrSingle = e.altKey
-              ? selectEdgeLoop(hitNode.mesh, bestEdge)
+              ? e.ctrlKey || e.metaKey
+                ? edgeRing(hitNode.mesh, bestEdge)
+                : edgeLoop(hitNode.mesh, bestEdge)
               : [bestEdge];
             const prev = e.shiftKey ? [...(engine.selectedEdges[hitNodeId] ?? [])] : [];
             for (const ed of loopOrSingle) {

@@ -243,3 +243,54 @@ export function transformMeshVerticesProportional(
   for (const [vi, w] of weights) move(vi, weightedOp(op, w));
   return out;
 }
+
+export interface ObjectProportionalNode {
+  id: string;
+  parentId?: string | null;
+  locked?: boolean;
+  /** Origin in one common space (e.g. world * ppu). */
+  position: Vec3;
+}
+
+/**
+ * Object Mode proportional editing: weights (0..1, > 0 only) for the unselected nodes whose origin is
+ * within `radius` of a selected node's origin. Locked nodes are skipped, and so is any node that
+ * already moves with a transformed ancestor (a selected node or another weighted node).
+ */
+export function objectProportionalWeights(input: {
+  nodes: ReadonlyArray<ObjectProportionalNode>;
+  selected: ReadonlySet<string>;
+  radius: number;
+  falloff: FalloffKind;
+}): Map<string, number> {
+  const byId = new Map(input.nodes.map((n) => [n.id, n]));
+  const sources = input.nodes.filter((n) => input.selected.has(n.id) && !n.locked);
+  const out = new Map<string, number>();
+  if (sources.length === 0 || !(input.radius > 0)) return out;
+  const ancestors = (n: ObjectProportionalNode): ObjectProportionalNode[] => {
+    const list: ObjectProportionalNode[] = [];
+    const seen = new Set<string>([n.id]);
+    let p = n.parentId ? byId.get(n.parentId) : undefined;
+    while (p && !seen.has(p.id)) {
+      seen.add(p.id);
+      list.push(p);
+      p = p.parentId ? byId.get(p.parentId) : undefined;
+    }
+    return list;
+  };
+  input.nodes.forEach((n, index) => {
+    if (input.selected.has(n.id) || n.locked) return;
+    let d = Infinity;
+    for (const s of sources) {
+      d = Math.min(d, Math.hypot(n.position[0] - s.position[0], n.position[1] - s.position[1], n.position[2] - s.position[2]));
+    }
+    const w = falloffWeight(input.falloff, d, input.radius, index);
+    if (w > 1e-6) out.set(n.id, w);
+  });
+  // Drop nodes that already follow a selected or weighted ancestor (would be transformed twice).
+  for (const id of [...out.keys()]) {
+    const node = byId.get(id);
+    if (node && ancestors(node).some((a) => input.selected.has(a.id) || out.has(a.id))) out.delete(id);
+  }
+  return out;
+}

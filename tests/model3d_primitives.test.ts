@@ -114,7 +114,7 @@ function assertValidMesh(
   }
 }
 
-test("M1-A primitives: catalog covers all 9 primitive kinds with valid geometry, winding, and UVs", () => {
+test("M1-A primitives: catalog covers all 11 primitive kinds with valid geometry, winding, and UVs", () => {
   const expectedKinds: PrimitiveKind[] = [
     "cuboid",
     "plane",
@@ -125,6 +125,8 @@ test("M1-A primitives: catalog covers all 9 primitive kinds with valid geometry,
     "cone",
     "pyramid",
     "icosphere",
+    "uvSphere",
+    "quadSphere",
   ];
   assert.deepEqual(
     PRIMITIVE_CATALOG.map((p) => p.kind),
@@ -197,15 +199,16 @@ test("M1-A primitives: catalog covers all 9 primitive kinds with valid geometry,
   assert.equal(cylDefault.kind, "mesh");
   assert.ok(cylDefault.mesh);
   assert.equal(cylDefault.mesh.vertices.length, 8 * 2 + 2);
-  assert.equal(cylDefault.mesh.faces.length, 8 * 3);
+  assert.equal(cylDefault.mesh.faces.length, 8 + 4 + 4);
   assertValidMesh(cylDefault.mesh, "cylinder-8", true);
 
   const cylClampedMin = createPrimitiveNode("cylinder", { segments: 1 });
-  assert.equal(cylClampedMin.mesh?.faces.length, 3 * 3);
+  assert.equal(cylClampedMin.mesh?.faces.length, 3 + 1 + 1);
+  assert.equal(cylClampedMin.mesh?.vertices.length, 6, "3-segment caps have no centre vertex");
   assertValidMesh(cylClampedMin.mesh!, "cylinder-3", true);
 
   const cylClampedMax = createPrimitiveNode("cylinder", { segments: 64 });
-  assert.equal(cylClampedMax.mesh?.faces.length, 16 * 3);
+  assert.equal(cylClampedMax.mesh?.faces.length, 16 + 8 + 8);
   assertValidMesh(cylClampedMax.mesh!, "cylinder-16", true);
 
   // Cone
@@ -216,7 +219,7 @@ test("M1-A primitives: catalog covers all 9 primitive kinds with valid geometry,
   assert.equal(coneNode.kind, "mesh");
   assert.ok(coneNode.mesh);
   assert.equal(coneNode.mesh.vertices.length, 10 + 2);
-  assert.equal(coneNode.mesh.faces.length, 10 * 2);
+  assert.equal(coneNode.mesh.faces.length, 10 + 5);
   assertValidMesh(coneNode.mesh, "cone-10", true);
 
   // Pyramid
@@ -375,5 +378,107 @@ test("M1-A starter templates: hierarchy, pivots, Box-UVs, and serialization roun
       JSON.parse(JSON.stringify(serializeModel3DScene(engine.toSnapshot())))
     );
     assert.equal(roundTripped.nodes.length, 5);
+  }
+});
+
+function countSides(mesh: PolyMeshData): { tris: number; quads: number } {
+  let tris = 0;
+  let quads = 0;
+  for (const f of mesh.faces) {
+    if (f.verts.length === 3) tris++;
+    else quads++;
+  }
+  return { tris, quads };
+}
+
+/** Every undirected edge is used by exactly two faces and no vertex is unreferenced. */
+function assertWatertight(mesh: PolyMeshData, label: string): void {
+  const edgeUse = new Map<string, number>();
+  const used = new Set<number>();
+  for (const f of mesh.faces) {
+    for (let i = 0; i < f.verts.length; i++) {
+      const a = f.verts[i];
+      const b = f.verts[(i + 1) % f.verts.length];
+      used.add(a);
+      const key = a < b ? `${a}_${b}` : `${b}_${a}`;
+      edgeUse.set(key, (edgeUse.get(key) ?? 0) + 1);
+    }
+  }
+  for (const [k, c] of edgeUse) assert.equal(c, 2, `${label}: edge ${k} used ${c} times`);
+  assert.equal(used.size, mesh.vertices.length, `${label}: no orphan vertices`);
+}
+
+test("quad workflow: cylinder and cone caps are quad fans", () => {
+  for (const seg of [3, 4, 5, 6, 8, 9, 16]) {
+    const cyl = createPrimitiveNode("cylinder", { segments: seg }).mesh!;
+    assertWatertight(cyl, `cylinder-${seg}`);
+    assertValidMesh(cyl, `cylinder-${seg}`, true);
+    const cone = createPrimitiveNode("cone", { segments: seg }).mesh!;
+    assertWatertight(cone, `cone-${seg}`);
+    assertValidMesh(cone, `cone-${seg}`, true);
+    const c = countSides(cyl);
+    // only an odd cap leaves one triangle per cap (and 3-segment caps are one triangle each)
+    assert.equal(c.tris, seg % 2 === 1 ? 2 : 0, `cylinder-${seg} tris`);
+    assert.equal(countSides(cone).tris, seg + (seg % 2 === 1 ? 1 : 0), `cone-${seg} tris (side fan + odd cap)`);
+  }
+  const cyl8 = countSides(createPrimitiveNode("cylinder", { segments: 8 }).mesh!);
+  assert.deepEqual(cyl8, { tris: 0, quads: 16 });
+  const cone8 = countSides(createPrimitiveNode("cone", { segments: 8 }).mesh!);
+  assert.deepEqual(cone8, { tris: 8, quads: 4 });
+  // cap quads are convex fans: the centre corner is never 180 degrees
+  const cyl6 = createPrimitiveNode("cylinder", { segments: 6 }).mesh!;
+  assert.equal(cyl6.faces.length, 6 + 3 + 3);
+});
+
+test("quad workflow: UV Sphere has quads except at the pole fans", () => {
+  const node = createPrimitiveNode("uvSphere", { sizePx: [16, 16, 16], segments: 8 });
+  const mesh = node.mesh!;
+  assert.equal(node.name, "UV Sphere");
+  // 8 segments, 4 rings: 2 tri fans of 8 + 2 quad rows of 8
+  assert.deepEqual(countSides(mesh), { tris: 16, quads: 16 });
+  assert.equal(mesh.vertices.length, 2 + 3 * 8);
+  assertValidMesh(mesh, "uvSphere", true);
+  assertWatertight(mesh, "uvSphere");
+  for (const f of mesh.faces) {
+    for (const uv of f.uvs) {
+      assert.ok(uv[0] >= -1e-6 && uv[0] <= 16 + 1e-6 && uv[1] >= -1e-6 && uv[1] <= 16 + 1e-6, "uv inside texture");
+    }
+    if (f.verts.length === 4) {
+      const us = f.uvs.map((u) => u[0]);
+      assert.ok(Math.max(...us) - Math.min(...us) <= 2 + 1e-6, "no seam smear: u span is one segment");
+    }
+  }
+});
+
+test("quad workflow: Quad Sphere is all quads, closed and outward", () => {
+  for (const segments of [4, 8, 16]) {
+    const node = createPrimitiveNode("quadSphere", { sizePx: [12, 18, 10], segments });
+    const mesh = node.mesh!;
+    const n = Math.max(1, Math.round(segments / 4));
+    assert.deepEqual(countSides(mesh), { tris: 0, quads: 6 * (2 * n) * (2 * n) });
+    // V - E + F = 2 for a sphere
+    assert.equal(mesh.vertices.length, 6 * (2 * n) * (2 * n) + 2);
+    assertValidMesh(mesh, `quadSphere-${segments}`, true);
+    assertWatertight(mesh, `quadSphere-${segments}`);
+    const ys = mesh.vertices.map((v) => v[1]);
+    assert.ok(Math.min(...ys) >= -1e-6 && Math.max(...ys) <= 18 + 1e-6);
+    for (const f of mesh.faces) {
+      for (const uv of f.uvs) assert.ok(uv[0] >= 0 && uv[1] >= 0, "uv in net");
+    }
+  }
+});
+
+test("quad workflow: new primitive kinds survive scene serialization", () => {
+  const engine = new Model3DEngine();
+  for (const kind of ["uvSphere", "quadSphere", "cylinder", "cone"] as const) {
+    const added = engine.addNode(createPrimitiveNode(kind, { id: `n-${kind}` }));
+    assert.ok(added.mesh, `${kind} keeps its mesh`);
+  }
+  const round = deserializeModel3DScene(JSON.parse(JSON.stringify(serializeModel3DScene(engine.toSnapshot()))));
+  for (const kind of ["uvSphere", "quadSphere", "cylinder", "cone"]) {
+    const a = engine.getNode(`n-${kind}`)!.mesh!;
+    const b = round.nodes.find((n) => n.id === `n-${kind}`)!.mesh!;
+    assert.equal(b.faces.length, a.faces.length);
+    assert.equal(b.vertices.length, a.vertices.length);
   }
 });

@@ -1,7 +1,8 @@
 import { pixelEngine } from "../document/PixelEngine.ts";
 import { useEditorStore } from "../../store/editorStore.ts";
 import { collectUniqueEdges, invertSelection } from "./boxSelect.ts";
-import { applyLastOperation, recordLastOperation, SPIN_DEFAULTS } from "./lastOperation.ts";
+import { applyLastOperation, recordLastOperation, SPIN_DEFAULTS, TRIS_TO_QUADS_PARAMS } from "./lastOperation.ts";
+import { facesFromSelection, selectFacesBySides, triangulateFaces } from "./quadOps.ts";
 import { loopCutEdges } from "./loopCut.ts";
 import { mutateModel3D } from "./model3dActions.ts";
 import {
@@ -465,6 +466,70 @@ export function spinSelected(): void {
   }
   recordLastOperation({ kind: "spin", nodeId: node.id, params, label: "Spin", granularity: gran, selection: sel });
   say("Spun the selection around Y — adjust steps, angle and axis in Last Operation");
+}
+
+/** Alt+J "Tris to Quads": joins adjacent triangle pairs (editable in the Last Operation panel). */
+export function trisToQuadsSelected(): void {
+  const node = requireEditableMesh();
+  const gran = editGranularityOrNull();
+  if (!node || !gran) return;
+  const sel = currentSelection(node.id);
+  const params = { ...TRIS_TO_QUADS_PARAMS };
+  const hidden = new Set(pixelEngine.model3d.hiddenFaces[node.id] ?? []);
+  let before = 0;
+  let after = 0;
+  mutateModel3D("Tris to Quads", (m) => {
+    const n = m.getNode(node.id);
+    if (!n || n.kind !== "mesh" || !n.mesh) return;
+    const res = applyLastOperation("trisToQuads", n.mesh, gran, sel, params, { hidden });
+    if (!res) return;
+    before = n.mesh.faces.length;
+    after = res.mesh.faces.length;
+    m.updateNode(node.id, { mesh: res.mesh });
+    m.setSelectionGranularity(res.granularity);
+    writeSelection(node.id, res.selection);
+  });
+  if (before === 0) {
+    say("No triangle pairs could be joined — try raising the angle limits, or select triangles first");
+    return;
+  }
+  recordLastOperation({ kind: "trisToQuads", nodeId: node.id, params, label: "Tris to Quads", granularity: gran, selection: sel });
+  say(`Joined ${before - after} triangle pair(s) into quads`);
+}
+
+/** F3 "Triangulate Faces": splits the selected quads (all quads when nothing is selected) in two. */
+export function triangulateSelected(): void {
+  const node = requireEditableMesh();
+  const gran = editGranularityOrNull();
+  if (!node || !gran) return;
+  const hidden = new Set(pixelEngine.model3d.hiddenFaces[node.id] ?? []);
+  let count = 0;
+  mutateModel3D("Triangulate Faces", (m) => {
+    const n = m.getNode(node.id);
+    if (!n || n.kind !== "mesh" || !n.mesh) return;
+    const picked = facesFromSelection(n.mesh, gran, currentSelection(node.id));
+    const ids = picked ?? n.mesh.faces.filter((f) => !hidden.has(f.id)).map((f) => f.id);
+    const res = triangulateFaces(n.mesh, ids);
+    count = res.splitCount;
+    if (count === 0) return;
+    m.updateNode(node.id, { mesh: res.mesh });
+    m.setSelectionGranularity("face");
+    writeSelection(node.id, { vertices: [], edges: [], faces: [...new Set([...ids, ...res.newFaceIds])] });
+  });
+  say(count > 0 ? `Triangulated ${count} quad(s)` : "No quads to triangulate");
+}
+
+/** Select > Faces by Sides: selects every triangle (3) or quad (4) and switches to Face mode. */
+export function selectFacesBySidesAction(sides: 3 | 4): void {
+  const node = requireEditableMesh();
+  if (!node) return;
+  const hidden = new Set(pixelEngine.model3d.hiddenFaces[node.id] ?? []);
+  const ids = selectFacesBySides(node.mesh, sides, hidden);
+  mutateModel3D(sides === 3 ? "Select Triangles" : "Select Quads", (m) => {
+    m.setSelectionGranularity("face");
+    writeSelection(node.id, { vertices: [], edges: [], faces: ids });
+  });
+  say(`Selected ${ids.length} ${sides === 3 ? "triangle" : "quad"}(s)`);
 }
 
 // ---------------------------------------------------------------------------

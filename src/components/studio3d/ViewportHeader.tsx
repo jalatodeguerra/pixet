@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, CircleDot, Eye, EyeOff, Magnet } from "lucide-react";
 import {
   enterEditMode,
@@ -7,6 +7,7 @@ import {
   setEditGranularity,
 } from "../../engine/model3d/editMode";
 import { pixelEngine } from "../../engine/document/PixelEngine";
+import { computeMeshStats } from "../../engine/model3d/quadOps";
 import {
   SHADING_MENU_ENTRIES,
   VIEW_MENU_ENTRIES,
@@ -197,7 +198,7 @@ function EditAssistRow() {
       <button
         type="button"
         className={`m3d-vh-icon${studio3d.proportional ? " active" : ""}`}
-        title="Proportional Editing (O): G / R / S also move nearby vertices. Wheel or PageUp/PageDown resizes."
+        title="Proportional Editing (O): G / R / S also move nearby vertices (Edit Mode) or objects (Object Mode). Wheel or PageUp/PageDown resizes."
         aria-label="Proportional Editing"
         aria-pressed={studio3d.proportional}
         data-testid="m3d-proportional-toggle"
@@ -332,7 +333,7 @@ export function ViewportHeader({
 }: ViewportHeaderProps) {
   const studio3d = useEditorStore((s) => s.studio3d);
   const patchStudio3D = useEditorStore((s) => s.patchStudio3D);
-  useEditorStore((s) => s.model3dVersion);
+  const modelVersion = useEditorStore((s) => s.model3dVersion);
   const gran = pixelEngine.model3d.selectionGranularity;
   const inModel = studio3d.subMode === "model";
   const modeLabel =
@@ -347,6 +348,18 @@ export function ViewportHeader({
     }
   };
 
+  const activeId = pixelEngine.model3d.activeNodeId;
+  const activeMesh = activeId ? pixelEngine.model3d.getNode(activeId)?.mesh : undefined;
+  const meshStats = useMemo(
+    () => (inModel && activeMesh ? computeMeshStats(activeMesh) : null),
+    [inModel, activeMesh, modelVersion]
+  );
+  const meshStatsText = meshStats
+    ? ` · V ${meshStats.verts} E ${meshStats.edges} F ${meshStats.faces} (${meshStats.quads}q ${meshStats.triFaces}t)`
+    : "";
+  const meshStatsTitle = meshStats
+    ? `Active mesh: ${meshStats.verts} verts, ${meshStats.edges} edges, ${meshStats.faces} faces (${meshStats.quads} quads, ${meshStats.triFaces} triangles), ${meshStats.tris} render triangles`
+    : selectionLabel;
   const counts = `${nodeCount} object${nodeCount === 1 ? "" : "s"} · ${triangleCount} tri${triangleCount === 1 ? "" : "s"}`;
 
   return (
@@ -387,8 +400,8 @@ export function ViewportHeader({
             {gran !== "object" ? ` / ${gran.toUpperCase()}` : ""}
           </span>
         )}
-        <span className="m3d-vh-stats" data-testid="m3d-selection-count" title={selectionLabel}>
-          · {counts}
+        <span className="m3d-vh-stats" data-testid="m3d-selection-count" title={`${selectionLabel}${meshStats ? ` — ${meshStatsTitle}` : ""}`}>
+          · {counts}{meshStatsText}
         </span>
         {vKeyHeld && (
           <span className="m3d-vh-chip">
