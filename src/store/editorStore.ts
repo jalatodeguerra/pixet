@@ -324,6 +324,10 @@ export interface Studio3DState {
   proportionalFalloff: FalloffKind;
   /** Alt+O: measure falloff distance along edges instead of straight-line. */
   proportionalConnected: boolean;
+  /** Live symmetry (header Mirror X / Y / Z): Edit Mode G / R / S also move the mirrored counterpart vertices and 3D Paint mirrors strokes (X plane through the node pivot). */
+  mirrorX: boolean;
+  mirrorY: boolean;
+  mirrorZ: boolean;
   /** Influence radius in mesh pixels; the wheel / PageUp / PageDown change it during a modal. */
   proportionalSize: number;
   /** Transform Orientation: the space X / Y / Z constraints start in during G / R / S. */
@@ -457,6 +461,9 @@ const DEFAULT_STUDIO3D_STATE: Studio3DState = {
   proportional: false,
   proportionalFalloff: "smooth",
   proportionalConnected: false,
+  mirrorX: false,
+  mirrorY: false,
+  mirrorZ: false,
   proportionalSize: 12,
   transformOrientation: "global",
   pivotPoint: "median",

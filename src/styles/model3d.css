@@ -946,6 +946,13 @@
   border: 1px solid var(--border-strong);
 }
 
+.m3d-vh-label {
+  padding: 0 4px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+
 .m3d-vh-sep {
   width: 1px;
   height: 14px;

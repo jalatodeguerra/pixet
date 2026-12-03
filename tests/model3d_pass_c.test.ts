@@ -543,3 +543,17 @@ test("symmetry drags the mirrored vertices along", () => {
   assert.deepEqual(qn[2], [2, -3, 0]);
   assert.deepEqual(qn[3], [-2, -3, 0]);
 });
+
+test("last operation re-runs Smart UV Project with a new angle and margin", async () => {
+  const { applyLastOperation, LAST_OP_FIELDS } = await import("../src/engine/model3d/lastOperation.ts");
+  assert.ok(LAST_OP_FIELDS.smartUv.some((f) => f.key === "angle"));
+  const mesh = cube();
+  const sel = { vertices: [], edges: [], faces: [] };
+  const ctx = { uv: { texW: 64, texH: 64, scale: [1, 1, 1] as Vec3 } };
+  const a = applyLastOperation("smartUv", mesh, "face", sel, { angle: 66, margin: 1 }, ctx);
+  const b = applyLastOperation("smartUv", mesh, "face", sel, { angle: 120, margin: 4 }, ctx);
+  assert.ok(a && b);
+  assert.equal(uvIslands(a!.mesh).length, 6);
+  assert.ok(uvIslands(b!.mesh).length <= 6);
+  assert.deepEqual(mesh.faces[0].uvs, cube().faces[0].uvs); // the input mesh is not mutated
+});

@@ -2066,6 +2066,7 @@ export function ThreeViewport() {
           primaryColor,
           primaryAlpha,
           lockToInitialFace: studio3d.paint3dLockFace,
+          mirrorX: studio3d.mirrorX,
           shiftKey: e.shiftKey,
           textureSizeByMaterialId: textureSizeByMatRef.current,
           defaultTextureWidth: Math.max(1, canvasWidth),

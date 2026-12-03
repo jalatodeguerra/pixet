@@ -261,6 +261,38 @@ function EditAssistRow() {
   );
 }
 
+/** Live symmetry toggles (Mirror X / Y / Z): Edit Mode transforms and 3D Paint strokes. */
+function SymmetryRow() {
+  const studio3d = useEditorStore((s) => s.studio3d);
+  const patch = useEditorStore((s) => s.patchStudio3D);
+  return (
+    <div className="m3d-vh-row" data-testid="m3d-symmetry-row">
+      <span className="m3d-vh-label" title="Live symmetry">Mirror</span>
+      {(["X", "Y", "Z"] as const).map((axis) => {
+        const key = `mirror${axis}` as "mirrorX" | "mirrorY" | "mirrorZ";
+        return (
+          <button
+            key={axis}
+            type="button"
+            className={`m3d-vh-icon${studio3d[key] ? " active" : ""}`}
+            title={
+              axis === "X"
+                ? "Mirror X symmetry: Edit Mode G / R / S also move the mirrored vertices, and 3D Paint strokes are mirrored across the model's X plane"
+                : `Mirror ${axis} symmetry: Edit Mode G / R / S also move the mirrored vertices across the ${axis} plane through the pivot`
+            }
+            aria-label={`Mirror ${axis}`}
+            aria-pressed={studio3d[key]}
+            data-testid={`m3d-mirror-${axis.toLowerCase()}-toggle`}
+            onClick={() => patch({ [key]: !studio3d[key] })}
+          >
+            {axis}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Transform Orientation (Global / Local / Normal) and Pivot Point dropdowns. */
 function TransformRow() {
   const studio3d = useEditorStore((s) => s.studio3d);
@@ -598,6 +630,7 @@ export function ViewportHeader({
         </div>
         {inModel && <EditAssistRow />}
         {inModel && <TransformRow />}
+        {(inModel || studio3d.subMode === "paint") && <SymmetryRow />}
         <AxisGizmo quat={camQuat} />
       </div>
     </>
