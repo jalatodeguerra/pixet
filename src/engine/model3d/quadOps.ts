@@ -80,6 +80,47 @@ export function facesFromSelection(
 }
 
 // ---------------------------------------------------------------------------
+// Statistics
+// ---------------------------------------------------------------------------
+
+export interface MeshStats {
+  verts: number;
+  edges: number;
+  faces: number;
+  /** Render triangles: 1 per tri face, 2 per quad. */
+  tris: number;
+  /** Faces with 3 sides. */
+  triFaces: number;
+  /** Faces with 4 sides. */
+  quads: number;
+}
+
+/** Blender-style scene statistics for one mesh (only vertices that faces use are counted). */
+export function computeMeshStats(mesh: PolyMeshData): MeshStats {
+  const usedVerts = new Set<number>();
+  const edges = new Set<string>();
+  let triFaces = 0;
+  let quads = 0;
+  for (const f of mesh.faces) {
+    if (f.verts.length === 3) triFaces++;
+    else if (f.verts.length === 4) quads++;
+    const n = f.verts.length;
+    for (let i = 0; i < n; i++) {
+      usedVerts.add(f.verts[i]);
+      edges.add(edgeKey(f.verts[i], f.verts[(i + 1) % n]));
+    }
+  }
+  return {
+    verts: usedVerts.size,
+    edges: edges.size,
+    faces: mesh.faces.length,
+    tris: triFaces + quads * 2,
+    triFaces,
+    quads,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Tris to Quads
 // ---------------------------------------------------------------------------
 

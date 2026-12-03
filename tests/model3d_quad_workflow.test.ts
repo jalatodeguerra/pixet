@@ -303,3 +303,17 @@ test("faceLoop runs across quads and stops at triangles", () => {
   assert.deepEqual(stopped, ["q-0-0"]);
   assert.deepEqual(faceLoop(tri, "q-1-0", [1, 2]), ["q-1-0"]);
 });
+
+test("computeMeshStats counts verts / edges / faces / tris / quads", async () => {
+  const { computeMeshStats } = await import("../src/engine/model3d/quadOps.ts");
+  const cyl = createPrimitiveNode("cylinder", { segments: 8 }).mesh!;
+  const s = computeMeshStats(cyl);
+  assert.equal(s.verts, 18);
+  assert.equal(s.faces, 16);
+  assert.equal(s.quads, 16);
+  assert.equal(s.triFaces, 0);
+  assert.equal(s.tris, 32);
+  assert.equal(s.edges, s.verts + s.faces - 2, "Euler: V - E + F = 2");
+  const cone = computeMeshStats(createPrimitiveNode("cone", { segments: 8 }).mesh!);
+  assert.deepEqual([cone.triFaces, cone.quads, cone.tris], [8, 4, 16]);
+});

@@ -194,13 +194,12 @@ function mergeTrianglesToQuads(
 
 const MAX_QUAD_DP = 12;
 const TRI_COST = 1000;
-const COLLINEAR_QUAD_COST = 1500;
 
 /**
  * Quad-dominant decomposition of a (possibly slightly non-convex) polygon of 5..12 corners.
  * Dynamic programming over polygon diagonals: every piece is a triangle or a convex quad and
  * the cost is (triangle count * 1000) + a shape score (right-angled, planar quads and fat
- * triangles preferred; quads with a 180 degree corner are heavily penalised). Returns null when
+ * triangles preferred; quads with a 180 degree corner are rejected). Returns null when
  * no valid decomposition exists so the caller can fall back to ear clipping.
  */
 function quadDominantDecompose(pts: ReadonlyArray<P3>): number[][] | null {
@@ -213,7 +212,6 @@ function quadDominantDecompose(pts: ReadonlyArray<P3>): number[][] | null {
   const pieceCost = (idx: number[]): number => {
     const p = idx.map((i) => pts[i]);
     const m = p.length;
-    let collinear = false;
     for (let k = 0; k < m; k++) {
       const a = p[(k + m - 1) % m];
       const b = p[k];
@@ -222,10 +220,7 @@ function quadDominantDecompose(pts: ReadonlyArray<P3>): number[][] | null {
       const scale = len(sub(b, a)) * len(sub(c, b)) * nn;
       if (scale < 1e-18) return Infinity;
       if (t < -1e-6 * scale) return Infinity; // reflex
-      if (t <= 1e-4 * scale) {
-        if (m === 3) return Infinity;
-        collinear = true;
-      }
+      if (t <= 1e-4 * scale) return Infinity; // flat (180 degree) corner: never inside a quad, a zero-area sliver in a tri
     }
     // No other polygon corner may sit inside the piece (matters for non-convex polygons).
     const tris: number[][] = m === 3 ? [[0, 1, 2]] : [[0, 1, 2], [0, 2, 3]];
@@ -262,7 +257,7 @@ function quadDominantDecompose(pts: ReadonlyArray<P3>): number[][] | null {
       if (c < 0.7) return Infinity;
       planar += (1 - c) * 10;
     }
-    return angle / 4 + (1 - minL / (maxL + 1e-12)) * 0.5 + planar + (collinear ? COLLINEAR_QUAD_COST : 0);
+    return angle / 4 + (1 - minL / (maxL + 1e-12)) * 0.5 + planar;
   };
 
   // best[i][j]: cost + pieces of the sub-polygon i..j closed by the diagonal j -> i.
