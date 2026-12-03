@@ -1,5 +1,6 @@
 import { clonePolyMeshData } from "./Model3DEngine.ts";
 import { edgeKey } from "./boxSelect.ts";
+import { setLooseEdges } from "./looseEdges.ts";
 import { computeFaceNormal, lerpColor } from "./meshOps.ts";
 import {
   faceStyleOf,
@@ -293,5 +294,14 @@ export function bevelEdgeSet(
     vertices.push(p);
   });
   for (const f of outFaces) f.verts = f.verts.map((v) => remap[v]);
-  return { mesh: { vertices, faces: outFaces }, bevelFaceIds };
+  const outMesh: PolyMeshData = { vertices, faces: outFaces };
+  if (input.edges) {
+    setLooseEdges(
+      outMesh,
+      input.edges
+        .filter(([a, b]) => remap[a] >= 0 && remap[b] >= 0)
+        .map(([a, b]): [number, number] => [remap[a], remap[b]])
+    );
+  }
+  return { mesh: outMesh, bevelFaceIds };
 }

@@ -22,7 +22,7 @@ import {
   growSelection,
   selectLinked,
   shrinkSelection,
-  usedVertexSet,
+  visibleVertexSet,
   withoutHiddenFaces,
   type ElementSelection,
 } from "./meshSelect.ts";
@@ -192,10 +192,8 @@ function bump(): void {
   useEditorStore.getState().bumpModel3DVersion();
 }
 
-function usedVertexIndices(mesh: PolyMeshData): number[] {
-  const set = new Set<number>();
-  for (const f of mesh.faces) for (const vi of f.verts) set.add(vi);
-  return Array.from(set).sort((a, b) => a - b);
+function usedVertexIndices(mesh: PolyMeshData, full: PolyMeshData = mesh): number[] {
+  return Array.from(visibleVertexSet(full, mesh)).sort((a, b) => a - b);
 }
 
 function edgeKeyOf(e: readonly [number, number]): string {
@@ -215,7 +213,7 @@ export function selectAllElements(): void {
   const node = requireEditableMesh();
   if (!node) return;
   const mesh = visibleMesh(node);
-  if (gran === "vertex") eng.selectedVertices[node.id] = usedVertexIndices(mesh);
+  if (gran === "vertex") eng.selectedVertices[node.id] = usedVertexIndices(mesh, node.mesh);
   else if (gran === "edge") eng.selectedEdges[node.id] = collectUniqueEdges(mesh);
   else eng.selectedFaces[node.id] = mesh.faces.map((f) => f.id);
   bump();
@@ -254,7 +252,7 @@ export function invertElementSelection(): void {
   const mesh = visibleMesh(node);
   if (gran === "vertex") {
     eng.selectedVertices[node.id] = invertSelection(
-      usedVertexIndices(mesh),
+      usedVertexIndices(mesh, node.mesh),
       eng.selectedVertices[node.id] ?? []
     );
   } else if (gran === "edge") {
@@ -560,7 +558,7 @@ export function hideSelectedElements(unselected: boolean): void {
   if (unselected) {
     // Keep only the selected elements that still exist in the visible mesh.
     const vis = visibleMesh(node);
-    const used = usedVertexSet(vis);
+    const used = visibleVertexSet(node.mesh, vis);
     const edgeKeys = new Set(collectUniqueEdges(vis).map(edgeKeyOf));
     const faceIds = new Set(vis.faces.map((f) => f.id));
     eng.selectedVertices[node.id] = sel.vertices.filter((v) => used.has(v));
@@ -673,13 +671,13 @@ export function duplicateSelectedElements(): boolean {
     const n = m.getNode(node.id);
     if (!n || n.kind !== "mesh" || !n.mesh) return;
     const res = duplicateSelectedGeometry(n.mesh, gran, sel);
-    count = res.faceCount;
+    count = res.faceCount + res.selection.vertices.length;
     if (count === 0) return;
     m.updateNode(node.id, { mesh: res.mesh });
     writeSelection(node.id, res.selection);
   });
   void eng;
-  if (count === 0) say("Select faces (or the vertices/edges of whole faces) to duplicate");
+  if (count === 0) say("Select faces, wire edges or vertices to duplicate");
   return count > 0;
 }
 
@@ -697,7 +695,7 @@ export function duplicateSelectedObjects(): boolean {
   return true;
 }
 
-/** F: fill 3-4 selected vertices or bridge 2 selected edges. */
+/** F: fill 3-4 selected vertices (or a closed loop of 3-4 edges) or bridge 2 selected edges. */
 export function fillOrBridgeSelectedElements(): void {
   const node = requireEditableMesh();
   if (!node) return;
@@ -722,7 +720,7 @@ export function fillOrBridgeSelectedElements(): void {
       m.selectedFaces[node.id] = res.createdFaceIds;
     }
   });
-  say(created > 0 ? "Created face from selection" : "Select 3–4 vertices or 2 edges to fill/bridge");
+  say(created > 0 ? "Created face from selection" : "Select 3–4 vertices, a closed loop of 3–4 edges, or 2 edges to fill/bridge");
 }
 
 /** P: separate the selected faces into a new mesh node. */

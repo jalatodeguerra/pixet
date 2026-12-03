@@ -56,7 +56,7 @@ export function edgeKey(a: number, b: number): string {
 }
 
 /** Unique canonical `[min, max]` edges of a mesh, in first-seen order. */
-export function collectUniqueEdges(mesh: PolyMeshData): Array<[number, number]> {
+export function collectUniqueEdges(mesh: { faces: PolyMeshData["faces"]; edges?: PolyMeshData["edges"] }): Array<[number, number]> {
   const seen = new Set<string>();
   const edges: Array<[number, number]> = [];
   for (const face of mesh.faces) {
@@ -70,6 +70,13 @@ export function collectUniqueEdges(mesh: PolyMeshData): Array<[number, number]> 
       seen.add(k);
       edges.push(a < b ? [a, b] : [b, a]);
     }
+  }
+  // Loose (wire) edges follow the face edges so they can be picked, boxed and drawn alike.
+  for (const [a, b] of mesh.edges ?? []) {
+    const k = edgeKey(a, b);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    edges.push(a < b ? [a, b] : [b, a]);
   }
   return edges;
 }

@@ -9,6 +9,7 @@ import {
   createDefaultTransform,
   DEFAULT_MODEL3D_MATERIAL_ID,
 } from "./Model3DEngine.ts";
+import { setLooseEdges } from "./looseEdges.ts";
 import { sanitizeModifiers } from "./modifierTypes.ts";
 import type {
   ColliderKind,
@@ -225,7 +226,16 @@ function parsePolyMesh(raw: unknown): PolyMeshData {
       if (f) faces.push(f);
     }
   }
-  return { vertices, faces };
+  const mesh: PolyMeshData = { vertices, faces };
+  if (Array.isArray(raw.edges)) {
+    setLooseEdges(
+      mesh,
+      raw.edges.map((e): [number, number] =>
+        Array.isArray(e) ? [Number(e[0]), Number(e[1])] : [-1, -1]
+      )
+    );
+  }
+  return mesh;
 }
 
 function parseCollider(v: unknown): ColliderKind {

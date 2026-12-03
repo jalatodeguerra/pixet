@@ -4,6 +4,7 @@ import {
   clonePolyFace,
   clonePolyMeshData,
 } from "./Model3DEngine.ts";
+import { looseEdgeVertexSet, setLooseEdges } from "./looseEdges.ts";
 import {
   eulerDegToQuat,
   quatRotateVec3,
@@ -88,8 +89,24 @@ function reverseFaceKeepingAnchor(face: PolyFace): PolyFace {
   return cloned;
 }
 
-function compactUnusedVertices(mesh: PolyMeshData): PolyMeshData {
-  const used = new Set<number>();
+/** Vertices referenced by neither a face nor a loose edge. */
+function isolatedVertexSet(mesh: PolyMeshData): Set<number> {
+  const used = looseEdgeVertexSet(mesh);
+  for (const face of mesh.faces) for (const vi of face.verts) used.add(vi);
+  const out = new Set<number>();
+  for (let i = 0; i < mesh.vertices.length; i++) if (!used.has(i)) out.add(i);
+  return out;
+}
+
+/**
+ * Drops vertices no face or loose edge uses (except `keep`) and renumbers faces and loose edges.
+ */
+function compactUnusedVertices(
+  mesh: PolyMeshData,
+  keep?: ReadonlySet<number>
+): PolyMeshData {
+  const used = looseEdgeVertexSet(mesh);
+  if (keep) for (const vi of keep) used.add(vi);
   for (const face of mesh.faces) {
     for (const vi of face.verts) {
       if (vi >= 0 && vi < mesh.vertices.length) {
@@ -98,7 +115,9 @@ function compactUnusedVertices(mesh: PolyMeshData): PolyMeshData {
     }
   }
 
-  if (used.size === mesh.vertices.length) {
+  let usedCount = 0;
+  for (const vi of used) if (vi >= 0 && vi < mesh.vertices.length) usedCount += 1;
+  if (usedCount === mesh.vertices.length) {
     return mesh;
   }
 
@@ -121,10 +140,24 @@ function compactUnusedVertices(mesh: PolyMeshData): PolyMeshData {
     return next;
   });
 
-  return {
-    vertices: newVertices,
-    faces: newFaces,
-  };
+  const out: PolyMeshData = { vertices: newVertices, faces: newFaces };
+  if (mesh.edges && mesh.edges.length > 0) {
+    out.edges = mesh.edges.map(([a, b]): [number, number] => [
+      remap.get(a) ?? -1,
+      remap.get(b) ?? -1,
+    ]);
+    setLooseEdges(out, out.edges);
+  }
+  return out;
+}
+
+/** Re-targets loose edges through a vertex remap (merge/weld); degenerate or covered ones vanish. */
+function remapLooseEdges(mesh: PolyMeshData, remap: ReadonlyArray<number>): void {
+  if (!mesh.edges) return;
+  setLooseEdges(
+    mesh,
+    mesh.edges.map(([a, b]): [number, number] => [remap[a] ?? a, remap[b] ?? b])
+  );
 }
 
 function parseHexByte(hex: string, offset: number): number {
@@ -466,6 +499,195 @@ export function extrudeFaces(
     extrudedFaceIds,
     sideFaceIds,
   };
+}
+
+// ----------------------------------------------------------------------------
+// Vertex / edge extrusion (Blender extrude_context for vertex and edge select)
+// ----------------------------------------------------------------------------
+
+export interface ExtrudeElementsResult {
+  mesh: PolyMeshData;
+  /** Duplicated vertices (the elements the modal grab should move). */
+  newVertices: number[];
+  /** Duplicated edges as normalized `[lo, hi]` pairs (face-backed or loose). */
+  newEdges: Array<[number, number]>;
+  /** Quads stitched between old and new edges. */
+  sideFaceIds: string[];
+}
+
+/**
+ * Extrudes selected vertices / edges (Blender behaviour):
+ * - every edge (face edge or loose edge) whose two endpoints are selected is duplicated and a
+ *   quad connects old and new, wound opposite to the adjacent face so normals stay consistent;
+ *   shared endpoints are duplicated once, so an edge chain becomes a connected quad strip;
+ * - in `vertex` mode, selected vertices that no selected edge touches get a duplicate joined by
+ *   a new loose edge (the old vertex stays put).
+ * Duplicates start coincident with their sources; the caller grabs `newVertices`.
+ */
+export function extrudeVerticesAndEdges(
+  mesh: PolyMeshData,
+  granularity: "vertex" | "edge",
+  selectedVertices: ReadonlyArray<number>,
+  selectedEdges: ReadonlyArray<readonly [number, number]>,
+  defaultMaterialId: string
+): ExtrudeElementsResult {
+  const out = clonePolyMeshData(mesh);
+  const vCount = out.vertices.length;
+  const valid = (v: number): boolean => Number.isInteger(v) && v >= 0 && v < vCount;
+
+  // Existing edges (face + loose) and the face corner that owns each directed edge.
+  const directed = new Map<string, { face: PolyFace; a: number; b: number }>();
+  const existing = new Set<string>();
+  const candidates: Array<[number, number]> = [];
+  for (const face of out.faces) {
+    const n = face.verts.length;
+    for (let i = 0; i < n; i++) {
+      const a = face.verts[i];
+      const b = face.verts[(i + 1) % n];
+      existing.add(undirectedEdgeKey(a, b));
+      candidates.push([a, b]);
+      const k = `${a}>${b}`;
+      if (!directed.has(k)) directed.set(k, { face, a, b });
+    }
+  }
+  for (const [a, b] of out.edges ?? []) {
+    existing.add(undirectedEdgeKey(a, b));
+    candidates.push([a, b]);
+  }
+
+  const vertSet = new Set(selectedVertices.filter(valid));
+  const edgeList: Array<[number, number]> = [];
+  const edgeSeen = new Set<string>();
+  const addEdge = (a: number, b: number): void => {
+    if (a === b || !valid(a) || !valid(b)) return;
+    const k = undirectedEdgeKey(a, b);
+    if (edgeSeen.has(k) || !existing.has(k)) return;
+    edgeSeen.add(k);
+    edgeList.push(a < b ? [a, b] : [b, a]);
+  };
+  if (granularity === "edge") {
+    for (const [a, b] of selectedEdges) addEdge(a, b);
+  } else {
+    for (const [a, b] of candidates) {
+      if (vertSet.has(a) && vertSet.has(b)) addEdge(a, b);
+    }
+  }
+
+  const edgeVerts = new Set<number>();
+  for (const [a, b] of edgeList) {
+    edgeVerts.add(a);
+    edgeVerts.add(b);
+  }
+  const isolated: number[] = [];
+  if (granularity === "vertex") {
+    for (const v of [...vertSet].sort((x, y) => x - y)) {
+      if (!edgeVerts.has(v)) isolated.push(v);
+    }
+  }
+
+  const dupOf = new Map<number, number>();
+  const dup = (v: number): number => {
+    let d = dupOf.get(v);
+    if (d === undefined) {
+      d = out.vertices.length;
+      out.vertices.push([out.vertices[v][0], out.vertices[v][1], out.vertices[v][2]]);
+      dupOf.set(v, d);
+    }
+    return d;
+  };
+  for (const v of [...edgeVerts].sort((x, y) => x - y)) dup(v);
+
+  const usedIds = collectUsedFaceIds(out.faces);
+  const sideFaceIds: string[] = [];
+  const newEdges: Array<[number, number]> = [];
+  const looseNext: Array<[number, number]> = (out.edges ?? []).map(
+    (e): [number, number] => [e[0], e[1]]
+  );
+
+  for (const [lo, hi] of edgeList) {
+    const na = dup(lo);
+    const nb = dup(hi);
+    newEdges.push(na < nb ? [na, nb] : [nb, na]);
+
+    // The quad runs opposite to the adjacent face's direction across the shared edge.
+    const fwd = directed.get(`${lo}>${hi}`);
+    const owner = fwd ?? directed.get(`${hi}>${lo}`);
+    const p = fwd ? hi : lo;
+    const q = fwd ? lo : hi;
+    const pNew = fwd ? nb : na;
+    const qNew = fwd ? na : nb;
+
+    const cornerIdx = (vi: number): number => (owner ? owner.face.verts.indexOf(vi) : -1);
+    const uvAt = (vi: number): Vec2 | null => {
+      const uv = owner?.face.uvs[cornerIdx(vi)];
+      return uv ? [uv[0], uv[1]] : null;
+    };
+    const len = Math.max(1, cleanZero(vec3Length(vec3Sub(out.vertices[q], out.vertices[p]))));
+    const uvP: Vec2 = uvAt(p) ?? [0, 0];
+    let uvQ: Vec2 = uvAt(q) ?? [len, 0];
+    let ux = uvQ[0] - uvP[0];
+    let uy = uvQ[1] - uvP[1];
+    let ulen = Math.hypot(ux, uy);
+    if (ulen < 1e-6) {
+      uvQ = [uvP[0] + len, uvP[1]];
+      ux = len;
+      uy = 0;
+      ulen = len;
+    }
+    // Perpendicular in UV space, as tall as the edge is wide (square texel footprint).
+    const nx = -uy / ulen;
+    const ny = ux / ulen;
+    const uvQ2: Vec2 = [uvQ[0] + nx * ulen, uvQ[1] + ny * ulen];
+    const uvP2: Vec2 = [uvP[0] + nx * ulen, uvP[1] + ny * ulen];
+
+    let colors: string[] | undefined;
+    if (owner?.face.colors && owner.face.colors.length === owner.face.verts.length) {
+      const cp = owner.face.colors[cornerIdx(p)];
+      const cq = owner.face.colors[cornerIdx(q)];
+      colors = [cp, cq, cq, cp];
+    }
+
+    const id = allocateUniqueFaceId("extrude-edge", usedIds);
+    out.faces.push({
+      id,
+      verts: [p, q, qNew, pNew],
+      uvs: [cleanVec2(uvP), cleanVec2(uvQ), cleanVec2(uvQ2), cleanVec2(uvP2)],
+      ...(colors ? { colors } : {}),
+      triSplit: "02",
+      flatShading: owner?.face.flatShading ?? true,
+      materialId: owner?.face.materialId ?? defaultMaterialId,
+    });
+    sideFaceIds.push(id);
+  }
+
+  for (const v of isolated) {
+    const d = dup(v);
+    looseNext.push([v, d]);
+    newEdges.push(v < d ? [v, d] : [d, v]);
+  }
+
+  setLooseEdges(out, looseNext);
+  return {
+    mesh: out,
+    newVertices: [...dupOf.values()].sort((a, b) => a - b),
+    newEdges,
+    sideFaceIds,
+  };
+}
+
+/** Adds a vertex at `point`, joined to `from` by a loose edge when given. */
+export function addVertexWithLooseEdge(
+  mesh: PolyMeshData,
+  from: number | null,
+  point: Vec3
+): { mesh: PolyMeshData; vertexIndex: number } {
+  const out = clonePolyMeshData(mesh);
+  const vertexIndex = out.vertices.length;
+  out.vertices.push(cleanVec3(point));
+  if (from !== null && from >= 0 && from < vertexIndex) {
+    setLooseEdges(out, [...(out.edges ?? []), [from, vertexIndex]]);
+  }
+  return { mesh: out, vertexIndex };
 }
 
 // ============================================================================
@@ -889,7 +1111,7 @@ export function mergeVertices(
   }
 
   if (uniqueTargets.length < 2) {
-    return compactUnusedVertices(outMesh);
+    return compactUnusedVertices(outMesh, isolatedVertexSet(outMesh));
   }
 
   const keepIdx =
@@ -914,12 +1136,16 @@ export function mergeVertices(
   }
 
   const remap = outMesh.vertices.map((_, i) => (targetSet.has(i) ? keepIdx : i));
+  const isolated = isolatedVertexSet(outMesh);
   outMesh.faces = remapFacesAfterVertexMerge(
     outMesh.faces,
     remap,
     mode === "center"
   );
-  return compactUnusedVertices(outMesh);
+  remapLooseEdges(outMesh, remap);
+  const keep = new Set<number>();
+  for (const vi of isolated) keep.add(remap[vi]);
+  return compactUnusedVertices(outMesh, keep);
 }
 
 /**
@@ -935,7 +1161,7 @@ export function weldVerticesByDistance(
   const eps = Number.isFinite(epsilonPx) ? Math.max(0, epsilonPx) : 1e-4;
 
   if (n < 2) {
-    const compacted = compactUnusedVertices(outMesh);
+    const compacted = compactUnusedVertices(outMesh, isolatedVertexSet(outMesh));
     return { mesh: compacted, weldedCount: 0 };
   }
 
@@ -1027,13 +1253,17 @@ export function weldVerticesByDistance(
     }
   }
 
+  const isolated = isolatedVertexSet(outMesh);
   if (weldedCount === 0) {
-    return { mesh: compactUnusedVertices(outMesh), weldedCount: 0 };
+    return { mesh: compactUnusedVertices(outMesh, isolated), weldedCount: 0 };
   }
 
   outMesh.faces = remapFacesAfterVertexMerge(outMesh.faces, remap, true);
+  remapLooseEdges(outMesh, remap);
+  const keep = new Set<number>();
+  for (const vi of isolated) keep.add(remap[vi]);
   return {
-    mesh: compactUnusedVertices(outMesh),
+    mesh: compactUnusedVertices(outMesh, keep),
     weldedCount,
   };
 }
@@ -1677,6 +1907,8 @@ export function deleteSelectedElements(
 ): { mesh: PolyMeshData; deletedFaceCount: number } {
   const cloned = clonePolyMeshData(mesh);
   const beforeCount = cloned.faces.length;
+  // Isolated vertices (e.g. a Single Vertex object) survive unless they are the deleted ones.
+  const keepIsolated = isolatedVertexSet(cloned);
 
   if (granularity === "face") {
     const faceSet = new Set(selectedFaces);
@@ -1684,8 +1916,21 @@ export function deleteSelectedElements(
   } else if (granularity === "vertex") {
     const vertSet = new Set(selectedVertices);
     cloned.faces = cloned.faces.filter((f) => !f.verts.some((vi) => vertSet.has(vi)));
+    if (cloned.edges) {
+      setLooseEdges(
+        cloned,
+        cloned.edges.filter(([a, b]) => !vertSet.has(a) && !vertSet.has(b))
+      );
+    }
+    for (const vi of vertSet) keepIsolated.delete(vi);
   } else if (granularity === "edge") {
     const edgeSet = new Set(selectedEdges.map(([a, b]) => canonicalEdgeKey(a, b)));
+    if (cloned.edges) {
+      setLooseEdges(
+        cloned,
+        cloned.edges.filter(([a, b]) => !edgeSet.has(canonicalEdgeKey(a, b)))
+      );
+    }
     cloned.faces = cloned.faces.filter((f) => {
       const n = f.verts.length;
       for (let i = 0; i < n; i++) {
@@ -1699,7 +1944,7 @@ export function deleteSelectedElements(
 
   const deletedFaceCount = beforeCount - cloned.faces.length;
   return {
-    mesh: compactUnusedVertices(cloned),
+    mesh: compactUnusedVertices(cloned, keepIsolated),
     deletedFaceCount,
   };
 }
@@ -2155,18 +2400,41 @@ export function fillOrBridgeSelection(
 
   let quadOrTri: number[] | null = null;
 
-  if (granularity === "edge" && selectedEdges.length === 2) {
-    const [a0, b0] = selectedEdges[0];
-    const [a1, b1] = selectedEdges[1];
-    const uniq = new Set([a0, b0, a1, b1]);
-    if (
-      uniq.size === 4 &&
-      a0 >= 0 && a0 < maxV && b0 >= 0 && b0 < maxV &&
-      a1 >= 0 && a1 < maxV && b1 >= 0 && b1 < maxV
-    ) {
-      const dir0 = vec3Sub(out.vertices[b0], out.vertices[a0]);
-      const dir1 = vec3Sub(out.vertices[b1], out.vertices[a1]);
-      quadOrTri = vec3Dot(dir0, dir1) >= 0 ? [a0, b0, b1, a1] : [a0, b0, a1, b1];
+  if (granularity === "edge") {
+    const edges = selectedEdges.filter(
+      ([a, b]) => a !== b && a >= 0 && a < maxV && b >= 0 && b < maxV
+    );
+    if (edges.length === 2) {
+      const [a0, b0] = edges[0];
+      const [a1, b1] = edges[1];
+      const uniq = new Set([a0, b0, a1, b1]);
+      if (uniq.size === 4) {
+        const dir0 = vec3Sub(out.vertices[b0], out.vertices[a0]);
+        const dir1 = vec3Sub(out.vertices[b1], out.vertices[a1]);
+        quadOrTri = vec3Dot(dir0, dir1) >= 0 ? [a0, b0, b1, a1] : [a0, b0, a1, b1];
+      }
+    } else if (edges.length === 3 || edges.length === 4) {
+      // A closed loop of 3-4 edges: every vertex has exactly two selected edges.
+      const adj = new Map<number, number[]>();
+      for (const [a, b] of edges) {
+        adj.set(a, [...(adj.get(a) ?? []), b]);
+        adj.set(b, [...(adj.get(b) ?? []), a]);
+      }
+      const verts = [...adj.keys()];
+      if (verts.length === edges.length && [...adj.values()].every((n) => n.length === 2)) {
+        // Walk the loop so the winding follows the edge chain.
+        const loop = [verts[0]];
+        let prev = -1;
+        let cur = verts[0];
+        while (loop.length < verts.length) {
+          const next = adj.get(cur)!.find((n) => n !== prev && !loop.includes(n));
+          if (next === undefined) break;
+          loop.push(next);
+          prev = cur;
+          cur = next;
+        }
+        if (loop.length === verts.length) quadOrTri = loop;
+      }
     }
   } else if (granularity === "vertex") {
     const uniq = Array.from(
@@ -2211,6 +2479,8 @@ export function fillOrBridgeSelection(
     flatShading: true,
     materialId,
   });
+  // The new face now covers any loose edges along its boundary.
+  setLooseEdges(out, out.edges);
 
   return { mesh: out, createdFaceIds: [faceId] };
 }
@@ -2234,10 +2504,9 @@ export function separateSelectedFaces(
   }
 
   const remaining = cloneModelNode(node);
-  remaining.mesh = compactUnusedVertices({
-    vertices: node.mesh.vertices.map((v): Vec3 => [v[0], v[1], v[2]]),
-    faces: keptFaces.map(clonePolyFace),
-  });
+  remaining.mesh = compactUnusedVertices(
+    clonePolyMeshData({ ...node.mesh, faces: keptFaces })
+  );
 
   const separated = cloneModelNode(node);
   separated.id = newNodeId;
@@ -2303,6 +2572,9 @@ export function joinMeshNodes(
   const usedIds = collectUsedFaceIds(target.mesh.faces);
   const mergedVerts = target.mesh.vertices.map((v): Vec3 => [v[0], v[1], v[2]]);
   const mergedFaces = target.mesh.faces.map(clonePolyFace);
+  const mergedEdges: Array<[number, number]> = (target.mesh.edges ?? []).map(
+    (e): [number, number] => [e[0], e[1]]
+  );
 
   for (const src of nodes) {
     if (src.id === targetNodeId) continue;
@@ -2327,8 +2599,12 @@ export function joinMeshNodes(
       clonedF.verts = clonedF.verts.map((vi) => vi + baseOffset);
       mergedFaces.push(clonedF);
     }
+    for (const [a, b] of srcMesh.edges ?? []) {
+      mergedEdges.push([a + baseOffset, b + baseOffset]);
+    }
   }
 
   target.mesh = { vertices: mergedVerts, faces: mergedFaces };
+  setLooseEdges(target.mesh, mergedEdges);
   return target;
 }

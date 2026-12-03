@@ -14,7 +14,7 @@ import {
   type ProjectedPoint,
   type ScreenRect,
 } from "../../../engine/model3d/boxSelect";
-import { clonePolyMeshData } from "../../../engine/model3d/Model3DEngine";
+import { clonePolyMeshData, DEFAULT_MODEL3D_MATERIAL_ID } from "../../../engine/model3d/Model3DEngine";
 import {
   falloffLabel,
   objectProportionalWeights,
@@ -59,8 +59,11 @@ import {
   computeFaceCentroid,
   computeFaceNormal,
   computeVerticesCentroid,
+  addVertexWithLooseEdge,
   extrudeFaces,
+  extrudeVerticesAndEdges,
   insetFaces,
+  transformMeshVertices,
 } from "../../../engine/model3d/meshOps";
 import {
   commitModel3DUndoStep,
@@ -87,7 +90,7 @@ import {
 } from "../../../engine/model3d/modalTransform";
 import { visibleMesh } from "../../../engine/model3d/editMode";
 import { getEvaluatedMesh } from "../../../engine/model3d/modifiers";
-import { usedVertexSet } from "../../../engine/model3d/meshSelect";
+import { visibleVertexSet } from "../../../engine/model3d/meshSelect";
 import {
   clearLastOperation,
   recordLastOperation,
@@ -575,17 +578,86 @@ export class ModalOperatorController implements ModalBridgeHandlers {
 
   private beginExtrude(beforeSnap: string): string | null {
     const engine = pixelEngine.model3d;
-    if (engine.selectionGranularity !== "face") {
-      return "Extrude works on faces — press 3 for face select";
-    }
+    const gran = engine.selectionGranularity;
     const target = this.activeEditableMesh();
     if (target.error !== null) return target.error;
     const { node, obj } = target;
-    const faceIds = engine.selectedFaces[node.id] ?? [];
-    if (faceIds.length === 0 || !node.mesh) return "Select one or more faces to extrude";
+    if (!node.mesh) return "Select a mesh node first";
 
+    if (gran === "face") {
+      const faceIds = engine.selectedFaces[node.id] ?? [];
+      if (faceIds.length === 0) return "Select one or more faces, edges or vertices to extrude";
+      return this.beginFaceExtrude(beforeSnap, node, obj, faceIds);
+    }
+
+    if (gran === "vertex") {
+      // Blender: faces whose corners are all selected extrude as a region.
+      const picked = new Set(engine.selectedVertices[node.id] ?? []);
+      if (picked.size >= 3) {
+        const faceIds = node.mesh.faces
+          .filter((f) => f.verts.every((v) => picked.has(v)))
+          .map((f) => f.id);
+        if (faceIds.length > 0) {
+          engine.setSelectionGranularity("face");
+          engine.selectedFaces[node.id] = faceIds;
+          return this.beginFaceExtrude(beforeSnap, node, obj, faceIds);
+        }
+      }
+    }
+
+    const res = extrudeVerticesAndEdges(
+      node.mesh,
+      gran === "edge" ? "edge" : "vertex",
+      engine.selectedVertices[node.id] ?? [],
+      engine.selectedEdges[node.id] ?? [],
+      this.defaultMaterialId(node)
+    );
+    if (res.newVertices.length === 0) {
+      return gran === "edge"
+        ? "Select one or more edges to extrude"
+        : "Select one or more vertices to extrude";
+    }
+    engine.updateNode(node.id, { mesh: res.mesh });
+    engine.selectedVertices[node.id] = gran === "vertex" ? res.newVertices : [];
+    engine.selectedEdges[node.id] = gran === "edge" ? res.newEdges : [];
+    engine.selectedFaces[node.id] = [];
+    const edited = engine.getNode(node.id);
+    if (!edited || !edited.mesh) return "Extrude failed";
+    this.refreshGeometry(obj, edited);
+
+    const pivot = this.pivotOfVertices(edited, obj, res.newVertices);
+    if (!pivot) return "Extrude failed";
+    // No normal axis: a free move in the view plane (X/Y/Z, numbers and Ctrl snap still apply).
+    const session = this.makeSession("extrude", beforeSnap, pivot, null);
+    session.edit = {
+      nodeId: node.id,
+      nodeObj: obj,
+      baseMesh: clonePolyMeshData(edited.mesh),
+      vertexIndices: res.newVertices,
+      space: this.meshSpace(obj, edited),
+    };
+    this.begin(session);
+    return null;
+  }
+
+  private defaultMaterialId(node: ModelNode): string {
+    return (
+      node.mesh?.faces[0]?.materialId ??
+      pixelEngine.model3d.materials[0]?.id ??
+      DEFAULT_MODEL3D_MATERIAL_ID
+    );
+  }
+
+  private beginFaceExtrude(
+    beforeSnap: string,
+    node: ModelNode,
+    obj: THREE.Object3D,
+    faceIds: ReadonlyArray<string>
+  ): string | null {
+    const engine = pixelEngine.model3d;
+    if (!node.mesh) return "Extrude failed";
     const res = extrudeFaces(node.mesh, faceIds, 0);
-    if (res.extrudedFaceIds.length === 0) return "Select one or more faces to extrude";
+    if (res.extrudedFaceIds.length === 0) return "Select one or more faces, edges or vertices to extrude";
     engine.updateNode(node.id, { mesh: res.mesh });
     engine.selectedFaces[node.id] = res.extrudedFaceIds;
     const edited = engine.getNode(node.id);
@@ -618,6 +690,88 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       space: this.meshSpace(obj, edited),
     };
     this.begin(session);
+    return null;
+  }
+
+  /**
+   * Ctrl+Right-click (Blender "extrude to cursor"): vertex mode adds a vertex at the cursor,
+   * joined to the selected vertex by a loose edge (nothing selected: an isolated vertex); edge
+   * mode extrudes the selected edges so they land on the cursor, stitching quads. The cursor
+   * sits on the view-facing plane through the selection. One undo step; null on success.
+   */
+  extrudeToCursor(clientX: number, clientY: number): string | null {
+    if (this.isActive()) return null;
+    const engine = pixelEngine.model3d;
+    const gran = engine.selectionGranularity;
+    if (gran !== "vertex" && gran !== "edge") return "Extrude to cursor works in vertex or edge select";
+    const cam = this.ctx.getCamera();
+    const rect = this.hostRect();
+    if (!cam || !rect) return "3D viewport is not ready";
+    const target = this.activeEditableMesh();
+    if (target.error !== null) return target.error;
+    const { node, obj } = target;
+    if (!node.mesh) return "Select a mesh node first";
+
+    const verts = this.affectedVertices(node);
+    if (gran === "edge" && verts.length === 0) return "Select an edge to extrude to the cursor";
+
+    // View-facing plane through the selection (or the object origin when nothing is selected).
+    const anchor =
+      this.pivotOfVertices(node, obj, verts) ??
+      new THREE.Vector3().setFromMatrixPosition(obj.matrixWorld);
+    cam.updateMatrixWorld();
+    const camDir = new THREE.Vector3();
+    cam.getWorldDirection(camDir);
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camDir, anchor);
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, cam);
+    const hit = rc.ray.intersectPlane(plane, new THREE.Vector3());
+    if (!hit) return "The cursor does not reach the extrude plane";
+
+    obj.updateMatrixWorld(true);
+    const ppu = this.ppu();
+    const pv = node.transform.pivot;
+    const local = obj.worldToLocal(hit.clone()).multiplyScalar(ppu);
+    const cursor: Vec3 = [local.x + pv[0], local.y + pv[1], local.z + pv[2]];
+
+    const beforeSnap = pixelEngine.model3dHistory.captureSnapshot(engine);
+    let mesh: PolyMeshData;
+    let selVerts: number[];
+    let selEdges: Array<[number, number]> = [];
+    if (verts.length === 0) {
+      const added = addVertexWithLooseEdge(node.mesh, null, cursor);
+      mesh = added.mesh;
+      selVerts = [added.vertexIndex];
+    } else {
+      const res = extrudeVerticesAndEdges(
+        node.mesh,
+        gran,
+        engine.selectedVertices[node.id] ?? [],
+        engine.selectedEdges[node.id] ?? [],
+        this.defaultMaterialId(node)
+      );
+      if (res.newVertices.length === 0) {
+        return gran === "edge" ? "Select an edge to extrude to the cursor" : "Select a vertex to extrude to the cursor";
+      }
+      const centroid = computeVerticesCentroid(res.mesh.vertices, res.newVertices) ?? cursor;
+      mesh = transformMeshVertices(res.mesh, res.newVertices, {
+        translation: [cursor[0] - centroid[0], cursor[1] - centroid[1], cursor[2] - centroid[2]],
+      });
+      selVerts = res.newVertices;
+      selEdges = res.newEdges;
+    }
+    engine.updateNode(node.id, { mesh });
+    engine.selectedVertices[node.id] = gran === "vertex" ? selVerts : [];
+    engine.selectedEdges[node.id] = gran === "edge" ? selEdges : [];
+    engine.selectedFaces[node.id] = [];
+    const edited = engine.getNode(node.id);
+    if (edited) this.refreshGeometry(obj, edited);
+    commitModel3DUndoStep(beforeSnap, "Extrude to Cursor");
+    clearLastOperation();
     return null;
   }
 
@@ -798,6 +952,35 @@ export class ModalOperatorController implements ModalBridgeHandlers {
       faces: [...(before.selectedFaces?.[nodeId] ?? [])],
     };
     let params: Record<string, number>;
+    if (s.kind === "extrude" && s.customAxis === null) {
+      // Vertex / edge extrusion: a free move; record the average offset of the new vertices.
+      const node = engine.getNode(nodeId);
+      const base = s.edit?.baseMesh;
+      if (!node?.mesh || !base || !s.edit || s.edit.vertexIndices.length === 0) return;
+      let dx = 0;
+      let dy = 0;
+      let dz = 0;
+      for (const vi of s.edit.vertexIndices) {
+        const a = base.vertices[vi];
+        const b = node.mesh.vertices[vi];
+        if (!a || !b) continue;
+        dx += b[0] - a[0];
+        dy += b[1] - a[1];
+        dz += b[2] - a[2];
+      }
+      const cnt = s.edit.vertexIndices.length;
+      params = { x: dx / cnt, y: dy / cnt, z: dz / cnt };
+      for (const k of Object.keys(params)) params[k] = Math.round(params[k] * 1000) / 1000;
+      recordLastOperation({
+        kind: "extrudeMove",
+        nodeId,
+        params,
+        label,
+        granularity: before.selectionGranularity,
+        selection,
+      });
+      return;
+    }
     if (s.kind === "extrude") {
       const node = engine.getNode(nodeId);
       const base = s.edit?.baseMesh;
@@ -958,11 +1141,16 @@ export class ModalOperatorController implements ModalBridgeHandlers {
   // Snapping and proportional editing
   // -------------------------------------------------------------------------
 
+  /** A grab, or a vertex / edge extrude (a free move that may snap to elements too). */
+  private isGrabLike(s: ModalSession): boolean {
+    return s.kind === "grab" || (s.kind === "extrude" && s.customAxis === null);
+  }
+
   /** Recomputes the snap flags from the header toggle and the held Ctrl key. */
   private refreshSnapFlags(s: ModalSession): void {
     const st = useEditorStore.getState().studio3d;
     s.snapOn = snapActive(st.snapEnabled, s.ctrl);
-    const elementSnap = s.kind === "grab" && st.snapTarget !== "increment";
+    const elementSnap = this.isGrabLike(s) && st.snapTarget !== "increment";
     s.snap = s.snapOn && !elementSnap;
   }
 
@@ -971,7 +1159,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     const op = this.resolveOp(s);
     this.ctx.setSnapIndicator(null);
     const st = useEditorStore.getState().studio3d;
-    if (s.kind !== "grab" || !s.snapOn || st.snapTarget === "increment" || s.typed || op.kind !== "grab") {
+    if (!this.isGrabLike(s) || !s.snapOn || st.snapTarget === "increment" || s.typed || op.kind !== "grab") {
       return op;
     }
     const cam = this.ctx.getCamera();
@@ -1076,7 +1264,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
   private hudExtras(s: ModalSession, proportional: boolean): string[] {
     const st = useEditorStore.getState().studio3d;
     const out: string[] = [];
-    if (s.snapOn && s.kind === "grab" && st.snapTarget !== "increment") {
+    if (s.snapOn && this.isGrabLike(s) && st.snapTarget !== "increment") {
       out.push(`Snap ${snapTargetLabel(st.snapTarget)}`);
     }
     if (proportional) {
@@ -2394,7 +2582,7 @@ export class ModalOperatorController implements ModalBridgeHandlers {
     if (!node.mesh) return;
     const { vertices } = collectSelectedSubObjectPositions(node, target.obj, this.ppu());
     const vis = visibleMesh(node);
-    const usedVerts = vis !== node.mesh ? usedVertexSet(vis) : null;
+    const usedVerts = vis !== node.mesh ? visibleVertexSet(node.mesh, vis) : null;
     // Vertices only used by hidden faces cannot be box-selected.
     const projected = vertices.map((v, i) => (!usedVerts || usedVerts.has(i) ? this.project(v) : null));
     let count = 0;

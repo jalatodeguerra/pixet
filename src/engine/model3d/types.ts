@@ -63,6 +63,11 @@ export interface PolyFace {
 export interface PolyMeshData {
   vertices: Vec3[]; // topological vertices in pixel units
   faces: PolyFace[];
+  /**
+   * Loose (wire) edges no face uses, as normalized `[lo, hi]` vertex pairs (deduped). Created by
+   * vertex extrusion / extrude-to-cursor. Optional: absent in older files and when empty.
+   */
+  edges?: Array<[number, number]>;
 }
 
 /**

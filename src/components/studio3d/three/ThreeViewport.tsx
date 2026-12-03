@@ -24,7 +24,7 @@ import {
   shortestEdgePath,
   shortestFacePath,
   shortestVertexPath,
-  usedVertexSet,
+  visibleVertexSet,
 } from "../../../engine/model3d/meshSelect";
 import { pixelEngine } from "../../../engine/document/PixelEngine";
 import { spriteSourceSignature } from "../spriteObjects";
@@ -242,7 +242,7 @@ function buildSubObjectOverlay(
   const hotEdges: number[] = [];
   const visMesh = visibleMesh(node);
   const hasHidden = visMesh !== node.mesh;
-  const usedVerts = hasHidden ? usedVertexSet(visMesh) : null;
+  const usedVerts = hasHidden ? visibleVertexSet(node.mesh, visMesh) : null;
   for (const [a, b] of collectUniqueEdges(visMesh)) {
     const va = vertices[a];
     const vb = vertices[b];
@@ -1951,6 +1951,21 @@ export function ThreeViewport() {
       return;
     }
 
+    // Ctrl+Right-click in Edit Mode: Blender "extrude to cursor" (vertex / edge select).
+    if (
+      e.button === 2 &&
+      (e.ctrlKey || e.metaKey) &&
+      studio3d.subMode === "model" &&
+      pixelEngine.model3d.selectionGranularity !== "object" &&
+      !modalControllerRef.current?.isActive()
+    ) {
+      e.preventDefault();
+      const reason = modalControllerRef.current?.extrudeToCursor(e.clientX, e.clientY);
+      if (reason) useEditorStore.getState().setStatusMessage(reason);
+      else bumpModel3DVersion();
+      return;
+    }
+
     if (e.button !== 0) return;
 
     const host = stageRef.current;
@@ -2145,7 +2160,7 @@ export function ThreeViewport() {
     };
 
     if (granularity === "vertex") {
-      const used = usedVertexSet(vis);
+      const used = visibleVertexSet(node.mesh, vis);
       const idx = pickNearestVertex(
         projected,
         cx,
@@ -2560,6 +2575,9 @@ export function ThreeViewport() {
         ref={stageRef}
         className="m3d-three-stage"
         onPointerDown={handlePointerDown}
+        onContextMenu={(e) => {
+          if ((e.ctrlKey || e.metaKey) && pixelEngine.model3d.selectionGranularity !== "object") e.preventDefault();
+        }}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
       />
