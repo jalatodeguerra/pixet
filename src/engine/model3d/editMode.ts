@@ -27,9 +27,19 @@ import {
   subdivideFacesOrLoopCut,
 } from "./meshOps.ts";
 import {
+  APPLY_TRANSFORM_LABELS,
+  applyTransforms,
+  SET_ORIGIN_LABELS,
+  setOriginForNodes,
+  type ApplyTransformKind,
+  type SetOriginKind,
+} from "./objectOps.ts";
+import {
+  boundaryLoopEdges,
   duplicateSelectedGeometry,
   facesToHide,
   growSelection,
+  nonManifoldElements,
   selectLinked,
   shrinkSelection,
   visibleVertexSet,
@@ -984,4 +994,118 @@ export function joinSelectedObjects(): void {
     joinedCount = nodes.length;
   });
   say(joinedCount > 0 ? `Joined ${joinedCount} objects` : "Select two or more unlocked mesh objects to join");
+}
+
+// ---------------------------------------------------------------------------
+// Select Boundary Loop / Select Non-Manifold
+// ---------------------------------------------------------------------------
+
+/**
+ * Select > Select Boundary Loop: the outer edges of the selected faces (faces implied by the
+ * vertex / edge selection too). With nothing selected it finds the open boundaries of the whole
+ * mesh. Switches to Edge mode.
+ */
+export function selectBoundaryLoopAction(): void {
+  const node = requireEditableMesh();
+  const gran = editGranularityOrNull();
+  if (!node || !gran) return;
+  const vis = visibleMesh(node);
+  const picked = facesFromSelection(vis, gran, currentSelection(node.id));
+  const edges = boundaryLoopEdges(vis, picked ?? []);
+  if (edges.length === 0) {
+    say(picked ? "The selected faces have no boundary" : "No open boundary — the mesh is closed");
+    return;
+  }
+  mutateModel3D("Select Boundary Loop", (m) => {
+    m.setSelectionGranularity("edge");
+    writeSelection(node.id, { vertices: [], edges, faces: [] });
+  });
+  lastEditGranularity = "edge";
+  say(`Selected ${edges.length} boundary edge(s)`);
+}
+
+/**
+ * Select > Select Non-Manifold: edges with one, three or more faces, loose wire edges and (in
+ * Vertex mode) isolated vertices. Stays in Vertex mode when already there, otherwise Edge mode.
+ */
+export function selectNonManifoldAction(): void {
+  const node = requireEditableMesh();
+  const gran = editGranularityOrNull();
+  if (!node || !gran) return;
+  const vis = visibleMesh(node);
+  const found = nonManifoldElements(vis);
+  if (found.edges.length === 0 && found.vertices.length === 0) {
+    say("No non-manifold geometry — every edge has two faces");
+    return;
+  }
+  const asVertices = gran === "vertex";
+  mutateModel3D("Select Non-Manifold", (m) => {
+    m.setSelectionGranularity(asVertices ? "vertex" : "edge");
+    writeSelection(
+      node.id,
+      asVertices
+        ? { vertices: found.vertices, edges: [], faces: [] }
+        : { vertices: [], edges: found.edges, faces: [] }
+    );
+  });
+  lastEditGranularity = asVertices ? "vertex" : "edge";
+  say(
+    asVertices
+      ? `Selected ${found.vertices.length} non-manifold vertex(es)`
+      : `Selected ${found.edges.length} non-manifold edge(s)`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Object Mode: Apply Transform / Set Origin
+// ---------------------------------------------------------------------------
+
+/** Ids the object operators act on: the selected nodes (the active one when nothing is selected). */
+function objectOperatorTargets(): string[] {
+  const eng = pixelEngine.model3d;
+  if (eng.selectedNodeIds.length > 0) return [...eng.selectedNodeIds];
+  return eng.activeNodeId ? [eng.activeNodeId] : [];
+}
+
+/** Ctrl+A (Object Mode): bake Location / Rotation / Scale into the geometry of the selected objects. */
+export function applyTransformSelected(kind: ApplyTransformKind): void {
+  if (isEditMode()) {
+    say("Apply Transform works in Object Mode — press Tab first");
+    return;
+  }
+  const ids = objectOperatorTargets();
+  if (ids.length === 0) {
+    say("Select an object to apply its transform");
+    return;
+  }
+  let res = { applied: 0, converted: 0, skipped: [] as string[] };
+  mutateModel3D(`Apply ${APPLY_TRANSFORM_LABELS[kind]}`, (m) => {
+    res = applyTransforms(m.nodes, ids, kind);
+  });
+  if (res.applied > 0) {
+    say(
+      `Applied ${APPLY_TRANSFORM_LABELS[kind]} to ${res.applied} object(s)` +
+        (res.converted > 0 ? ` · ${res.converted} cuboid(s) converted to mesh` : "")
+    );
+  } else {
+    say(res.skipped[0] ?? `Nothing to apply — ${APPLY_TRANSFORM_LABELS[kind].toLowerCase()} is already clean`);
+  }
+}
+
+/** Object > Set Origin: Origin to Geometry / Bottom Center, or Geometry to Origin. */
+export function setOriginSelected(kind: SetOriginKind): void {
+  if (isEditMode()) {
+    say("Set Origin works in Object Mode — press Tab first");
+    return;
+  }
+  const ids = objectOperatorTargets();
+  if (ids.length === 0) {
+    say("Select an object to set its origin");
+    return;
+  }
+  let count = 0;
+  mutateModel3D(SET_ORIGIN_LABELS[kind], (m) => {
+    count = setOriginForNodes(m.nodes, ids, kind);
+  });
+  say(count > 0 ? `${SET_ORIGIN_LABELS[kind]}: ${count} object(s)` : "Select a mesh or cuboid object");
 }

@@ -3,6 +3,8 @@ import { DEFAULT_MODEL3D_MATERIAL_ID, type Model3DEngine } from "../../../engine
 import type { EvaluatedNodePose } from "../../../engine/model3d/animEval";
 import { pixelEngine } from "../../../engine/document/PixelEngine";
 import { withoutHiddenFaces } from "../../../engine/model3d/meshSelect";
+import { cavityEdges } from "../../../engine/model3d/cavity";
+import { convertCuboidToMesh } from "../../../engine/model3d/meshOps";
 import { faceCornerNormals, meshHasSmoothFaces, smoothVertexNormals } from "../../../engine/model3d/shading";
 import { getEvaluatedMesh, type ModifierContext } from "../../../engine/model3d/modifiers";
 import {
@@ -58,11 +60,51 @@ export interface SyncSceneOptions {
    * The active node in Edit Mode always gets one (plus a visible wire cage).
    */
   pickBaseMesh?: boolean;
+  /** Local View: nodes hidden in the viewport (view-only; the document is untouched). */
+  hiddenNodeIds?: ReadonlySet<string>;
+  /** Solid-mode cavity / ridge highlights: light lines on convex edges, dark on concave ones. */
+  cavity?: boolean;
 }
 
 /** Edit Mode hidden faces (H) are neither drawn nor pickable. */
 function viewMesh(node: ModelNode, mesh: PolyMeshData): PolyMeshData {
   return withoutHiddenFaces(mesh, pixelEngine.model3d.hiddenFaces[node.id]);
+}
+
+/** Light (convex) and dark (concave) edge lines for the Solid view's cavity / ridge shading. */
+function buildCavityLines(mesh: PolyMeshData, pivot: Vec3, ppu: number): THREE.LineSegments[] {
+  const convex: number[] = [];
+  const concave: number[] = [];
+  for (const e of cavityEdges(mesh)) {
+    const a = mesh.vertices[e.a];
+    const b = mesh.vertices[e.b];
+    if (!a || !b) continue;
+    (e.convex ? convex : concave).push(
+      (a[0] - pivot[0]) / ppu,
+      (a[1] - pivot[1]) / ppu,
+      (a[2] - pivot[2]) / ppu,
+      (b[0] - pivot[0]) / ppu,
+      (b[1] - pivot[1]) / ppu,
+      (b[2] - pivot[2]) / ppu
+    );
+  }
+  const make = (verts: number[], color: number, opacity: number, order: number): THREE.LineSegments | null => {
+    if (verts.length === 0) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+    const lines = new THREE.LineSegments(
+      geo,
+      new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: true })
+    );
+    lines.userData = { isOverlayHelper: true, isCavityLines: true };
+    lines.renderOrder = order;
+    // Never block picking: the faces underneath answer the ray.
+    lines.raycast = () => undefined;
+    return lines;
+  };
+  return [make(convex, 0xffffff, 0.7, 0), make(concave, 0x0b0d12, 0.6, 0)].filter(
+    (l): l is THREE.LineSegments => l !== null
+  );
 }
 
 /** Marks the invisible base-mesh picking proxy that is a child of a modifier-evaluated mesh. */
@@ -943,7 +985,17 @@ export function syncModel3DScene(
         mesh.add(edges);
       }
 
-      if (node.visible) {
+      if (opts.cavity && !drawnByEditOverlay) {
+        const cavityMesh =
+          node.kind === "cuboid" && node.cuboid
+            ? convertCuboidToMesh(node.cuboid)
+            : displayMesh && viewMesh(node, displayMesh);
+        if (cavityMesh) {
+          for (const lines of buildCavityLines(cavityMesh, node.transform.pivot, ppu)) mesh.add(lines);
+        }
+      }
+
+      if (node.visible && !opts.hiddenNodeIds?.has(node.id)) {
         pickableMeshes.push(cage ? cage.pick : mesh);
       }
       obj = mesh;
@@ -958,7 +1010,7 @@ export function syncModel3DScene(
     }
 
     obj.name = node.name;
-    obj.visible = node.visible;
+    obj.visible = node.visible && !opts.hiddenNodeIds?.has(node.id);
     obj.userData = { ...obj.userData, nodeId: node.id };
 
     if (node.id === engine.activeNodeId && node.visible) {
@@ -1082,7 +1134,11 @@ export function updateMeshNodeGeometryInPlace(
       const oldWire = child.geometry;
       child.geometry = buildCageWireGeometry(viewMesh(node, node.mesh), node.transform.pivot, safePpu);
       oldWire?.dispose();
-    } else if (child instanceof THREE.LineSegments && child.userData?.isOverlayHelper) {
+    } else if (
+      child instanceof THREE.LineSegments &&
+      child.userData?.isOverlayHelper &&
+      !child.userData?.isCavityLines
+    ) {
       const oldEdges = child.geometry;
       child.geometry = buildDisplayEdgesGeometry(viewMesh(node, displayMesh), node.transform.pivot, safePpu, built.geometry);
       oldEdges?.dispose();

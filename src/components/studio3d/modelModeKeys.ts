@@ -17,6 +17,7 @@ import {
   dissolveSelectedElements,
   type EditGranularity,
 } from "../../engine/model3d/editMode";
+import { numpadViewAction } from "../../engine/model3d/studio3dViewOptions";
 import { useEditorStore } from "../../store/editorStore";
 import { requestBoxSelect, type ModalRequestKind } from "./three/modalBridge";
 import {
@@ -26,11 +27,15 @@ import {
   openDeleteMenu,
   openExtrudeMenu,
   openMergeMenu,
+  openApplyMenu,
   openOperatorSearch,
   openShadingMenu,
+  runNumpadView,
+  startCircleSelect,
   startLinkedAtCursor,
   startModelModal,
   toggleProportionalConnected,
+  toggleXRay,
   toggleProportionalEditing,
   toggleSnapping,
 } from "./modelOperators";
@@ -89,6 +94,14 @@ function start(kind: ModalRequestKind): void {
  *                 midpoints within 10 px; Ctrl disables snapping), C = 45 degree angle constraint,
  *                 Z = cut through hidden faces, Backspace removes the last point,
  *                 Enter / Space confirm, Esc / right-click cancel
+ *   Alt+Z         X-Ray (semi-transparent meshes; clicks, B and C select back-side elements too)
+ *   C             circle select (Edit Mode): LMB drag adds, Shift+LMB or MMB subtracts,
+ *                 wheel / PageUp / PageDown = radius, Esc / right-click / Enter exits
+ *   Ctrl+A        Object Mode: Apply menu (Location, Rotation, Scale, All Transforms)
+ *   Numpad 1/3/7  Front / Right / Top view (Ctrl: Back / Left / Bottom)   Numpad 5  Persp / Ortho
+ *   / (or Numpad /)  Local View: isolate the selected objects, again restores (view-only)
+ *                 (numpad keys match on e.code, so they never clash with the top-row 1 / 2 / 3
+ *                 select modes or the Ctrl+digit workspace shortcuts)
  *   F3            operator search (also: Spin, Subdivide Smooth) (Edit / Object Mode operators, Enter runs)
  *
  * Mouse (Edit Mode): click selects, Shift+click toggles, Ctrl+click selects the shortest
@@ -109,6 +122,23 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
   if (e.key === "Tab" && e.shiftKey && !ctrl && !e.altKey) {
     e.preventDefault();
     if (!e.repeat) toggleSnapping();
+    return true;
+  }
+
+  // Numpad views, Numpad 5 projection and / Local View. Matched on e.code before the digit
+  // handling below, where Numpad 1 / 2 / 3 report e.key "1" / "2" / "3" like the top row.
+  if (!e.altKey && !e.shiftKey && /^(Numpad[0-9]|NumpadDivide|Slash)$/.test(e.code)) {
+    if (numpadViewAction(e.code, ctrl)) {
+      e.preventDefault(); // also stops the browser's Ctrl+digit tab / zoom shortcuts
+      if (!e.repeat) runNumpadView(e.code, ctrl);
+      return true;
+    }
+  }
+
+  // Alt+Z toggles X-Ray (e.code: Alt composes a different e.key on some layouts).
+  if (e.altKey && !ctrl && !e.shiftKey && e.code === "KeyZ") {
+    e.preventDefault();
+    if (!e.repeat) toggleXRay();
     return true;
   }
 
@@ -204,6 +234,12 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
         if (edit) say("Join works in Object Mode — press Tab first");
         else joinSelectedObjects();
       }
+      return true;
+    }
+    if (!edit && key === "a") {
+      // Ctrl+A is Apply here; the generic 3D handler's select-all-nodes does not run.
+      e.preventDefault();
+      if (!e.repeat) openApplyMenu();
       return true;
     }
     if (!edit) {
@@ -313,6 +349,10 @@ export function handleModelModeKeyDown(e: KeyboardEvent): boolean {
     case "k":
       e.preventDefault();
       if (!e.repeat) start("knife");
+      return true;
+    case "c":
+      e.preventDefault();
+      if (!e.repeat) startCircleSelect();
       return true;
     case "o":
       e.preventDefault();

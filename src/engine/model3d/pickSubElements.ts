@@ -17,6 +17,8 @@ export type MaybeScreenPoint = ScreenPoint | null;
 
 export const VERTEX_PICK_RADIUS_PX = 12;
 export const EDGE_PICK_RADIUS_PX = 10;
+/** X-Ray face picking: how close the cursor must be to a face center dot. */
+export const FACE_DOT_PICK_RADIUS_PX = 16;
 
 /** Distance in pixels from (px,py) to the segment a-b, plus the closest parameter t in 0..1. */
 export function pointSegmentDistance(
@@ -40,6 +42,11 @@ export function pointSegmentDistance(
   return { dist: Math.hypot(px - cx, py - cy), t };
 }
 
+/** Distances closer than 0.01 px count as equal, so depth can break the tie. */
+function quantizePx(d: number): number {
+  return Math.round(d * 100);
+}
+
 /**
  * Nearest vertex within `radius` px of the cursor. Candidates are tried nearest
  * first; the first one `isVisible` accepts wins (no callback means all visible).
@@ -52,14 +59,15 @@ export function pickNearestVertex(
   radius: number = VERTEX_PICK_RADIUS_PX,
   isVisible?: (vertexIndex: number) => boolean
 ): number {
-  const cands: Array<{ i: number; d: number }> = [];
+  const cands: Array<{ i: number; d: number; z: number }> = [];
   for (let i = 0; i < projected.length; i++) {
     const p = projected[i];
     if (!p) continue;
     const d = Math.hypot(p.x - cursorX, p.y - cursorY);
-    if (d <= radius) cands.push({ i, d });
+    if (d <= radius) cands.push({ i, d, z: p.depth });
   }
-  cands.sort((a, b) => a.d - b.d || a.i - b.i);
+  // Overlapping candidates (same pixel, front and back of a mesh) prefer the nearer one.
+  cands.sort((a, b) => quantizePx(a.d) - quantizePx(b.d) || a.z - b.z || a.i - b.i);
   for (const c of cands) {
     if (!isVisible || isVisible(c.i)) return c.i;
   }
@@ -79,15 +87,15 @@ export function pickNearestSegment(
   radius: number = EDGE_PICK_RADIUS_PX,
   isVisible?: (edgeIndex: number) => boolean
 ): number {
-  const cands: Array<{ i: number; d: number }> = [];
+  const cands: Array<{ i: number; d: number; z: number }> = [];
   for (let i = 0; i < edges.length; i++) {
     const a = projected[edges[i][0]];
     const b = projected[edges[i][1]];
     if (!a || !b) continue;
     const { dist } = pointSegmentDistance(cursorX, cursorY, a.x, a.y, b.x, b.y);
-    if (dist <= radius) cands.push({ i, d: dist });
+    if (dist <= radius) cands.push({ i, d: dist, z: (a.depth + b.depth) / 2 });
   }
-  cands.sort((a, b) => a.d - b.d || a.i - b.i);
+  cands.sort((a, b) => quantizePx(a.d) - quantizePx(b.d) || a.z - b.z || a.i - b.i);
   for (const c of cands) {
     if (!isVisible || isVisible(c.i)) return c.i;
   }

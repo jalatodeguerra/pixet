@@ -29,10 +29,14 @@ const SUBMENU_OPS: Record<string, ViewportPopupKind> = {
   delete: "delete",
   merge: "merge",
   extrudeMenu: "extrude",
+  applyMenu: "apply",
+  originMenu: "origin",
 };
 
 /** Operator ids listed by the X / M / Alt+E menus (a null is a separator). */
-const OP_MENUS: Record<"delete" | "merge" | "extrude", { title: string; ids: Array<string | null> }> = {
+type OperatorMenuKind = "delete" | "merge" | "extrude" | "apply" | "origin";
+
+const OP_MENUS: Record<OperatorMenuKind, { title: string; ids: Array<string | null> }> = {
   delete: {
     title: "Delete",
     ids: [
@@ -53,6 +57,14 @@ const OP_MENUS: Record<"delete" | "merge" | "extrude", { title: string; ids: Arr
   extrude: {
     title: "Extrude",
     ids: ["extrudeNormals", "extrudeIndividual"],
+  },
+  apply: {
+    title: "Apply",
+    ids: ["applyLocation", "applyRotation", "applyScale", null, "applyAll"],
+  },
+  origin: {
+    title: "Set Origin",
+    ids: ["originGeometry", "originBottom", null, "geometryToOrigin"],
   },
 };
 
@@ -160,8 +172,8 @@ function AddMenuBody({ close }: { close: () => void }) {
   );
 }
 
-/** X (Delete), M (Merge) and Alt+E (Extrude) menus: a titled list of operators. */
-function OperatorMenuBody({ kind, close }: { kind: "delete" | "merge" | "extrude"; close: () => void }) {
+/** X (Delete), M (Merge), Alt+E (Extrude), Ctrl+A (Apply) and Set Origin menus: a titled list of operators. */
+function OperatorMenuBody({ kind, close }: { kind: OperatorMenuKind; close: () => void }) {
   const menu = OP_MENUS[kind];
   return (
     <>
@@ -220,6 +232,28 @@ function ShadingMenuBody({ close }: { close: () => void }) {
       )}
       <Sep />
       <Item
+        label="Cavity"
+        hint="solid edge highlights"
+        showCheck
+        checked={studio3d.cavity}
+        testId="m3d-shade-cavity"
+        onClick={() => {
+          patch({ cavity: !studio3d.cavity });
+          close();
+        }}
+      />
+      <Item
+        label="X-Ray"
+        hint="Alt+Z"
+        showCheck
+        checked={studio3d.xray}
+        testId="m3d-shade-xray"
+        onClick={() => {
+          patch({ xray: !studio3d.xray });
+          close();
+        }}
+      />
+      <Item
         label="Face Orientation"
         showCheck
         checked={studio3d.faceOrientation}
@@ -235,8 +269,8 @@ function ShadingMenuBody({ close }: { close: () => void }) {
 
 /**
  * Blender-style quick menus over the 3D viewport, opened at the mouse:
- * right-click (mode-aware context menu), Shift+A (Add), Z (Shading), X (Delete), M (Merge)
- * and Alt+E (Extrude).
+ * right-click (mode-aware context menu), Shift+A (Add), Z (Shading), X (Delete), M (Merge),
+ * Alt+E (Extrude), Ctrl+A (Apply) and Set Origin.
  * Esc or a click outside closes; arrow keys move between items, Enter runs one.
  */
 export function ViewportPopupMenu() {
@@ -311,8 +345,8 @@ export function ViewportPopupMenu() {
   let body: ReactNode;
   if (popup.kind === "context") body = <ContextMenuBody close={close} reopen={reopen} />;
   else if (popup.kind === "add") body = <AddMenuBody close={close} />;
-  else if (popup.kind === "delete" || popup.kind === "merge" || popup.kind === "extrude") {
-    body = <OperatorMenuBody kind={popup.kind} close={close} />;
+  else if (popup.kind in OP_MENUS) {
+    body = <OperatorMenuBody kind={popup.kind as OperatorMenuKind} close={close} />;
   } else body = <ShadingMenuBody close={close} />;
 
   return (

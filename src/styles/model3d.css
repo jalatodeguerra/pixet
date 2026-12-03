@@ -631,6 +631,29 @@
   z-index: 6;
 }
 
+.m3d-circle-brush {
+  position: absolute;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* The brush is a circle by nature: drawn as SVG so UI chrome keeps 0px radii. */
+.m3d-circle-brush svg {
+  display: block;
+  overflow: visible;
+}
+
+.m3d-circle-brush circle {
+  fill: var(--accent-soft);
+  stroke: var(--text-primary);
+  stroke-width: 1px;
+}
+
+.m3d-vh-chip-local {
+  color: var(--text-primary);
+  background: var(--accent-soft);
+}
+
 .m3d-box-select {
   position: absolute;
   border: 1px dashed var(--text-primary);

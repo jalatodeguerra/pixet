@@ -104,3 +104,47 @@ export function gizmoAxisPoints(q: readonly [number, number, number, number]): G
   }
   return out.sort((a, b) => a.z - b.z);
 }
+
+/** Camera is orthographic when the grid is isometric or the perspective amount is zero. */
+export function isOrthographicView(gridMode: string, perspective: number): boolean {
+  return gridMode === "isometric" || perspective <= 0.001;
+}
+
+/** Store patch for the Persp / Ortho toggle (header button and Numpad 5). */
+export function projectionTogglePatch(isOrtho: boolean): {
+  gridMode: "perspective" | "isometric";
+  perspective: number;
+} {
+  return isOrtho
+    ? { gridMode: "perspective", perspective: 0.35 }
+    : { gridMode: "isometric", perspective: 0 };
+}
+
+export type NumpadViewAction =
+  | { kind: "view"; preset: Rotate3DCameraPreset; label: string }
+  | { kind: "projection" }
+  | { kind: "localView" };
+
+/**
+ * Blender's numpad view keys, by `KeyboardEvent.code` (so the digits never clash with the
+ * top-row 1 / 2 / 3 select modes or the Ctrl+digit workspace shortcuts):
+ * Numpad1 Front / Ctrl Back, Numpad3 Right / Ctrl Left, Numpad7 Top / Ctrl Bottom,
+ * Numpad5 Persp / Ortho, NumpadDivide or Slash Local View. Returns null for any other key.
+ */
+export function numpadViewAction(code: string, ctrl: boolean): NumpadViewAction | null {
+  switch (code) {
+    case "Numpad1":
+      return { kind: "view", preset: gizmoViewPreset("z", ctrl), label: ctrl ? "Back" : "Front" };
+    case "Numpad3":
+      return { kind: "view", preset: gizmoViewPreset("x", ctrl), label: ctrl ? "Left" : "Right" };
+    case "Numpad7":
+      return { kind: "view", preset: gizmoViewPreset("y", ctrl), label: ctrl ? "Bottom" : "Top" };
+    case "Numpad5":
+      return ctrl ? null : { kind: "projection" };
+    case "NumpadDivide":
+    case "Slash":
+      return ctrl ? null : { kind: "localView" };
+    default:
+      return null;
+  }
+}

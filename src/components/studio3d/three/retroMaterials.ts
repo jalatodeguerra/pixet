@@ -14,6 +14,8 @@ export interface MaterialSyncInput {
   materials: readonly ModelMaterial[];
   shadingMode: ShadingMode;
   cullBackfacesInView: boolean;
+  /** X-Ray (Alt+Z): meshes draw semi-transparent and stop writing depth, so back-side geometry shows. */
+  xray?: boolean;
   /** Face Orientation overlay: front faces blue, back faces red (replaces every material). */
   faceOrientation?: boolean;
   layers: readonly LayerItem[];
@@ -23,6 +25,9 @@ export interface MaterialSyncInput {
   lightIntensity?: number;
   tilesetVersion?: number;
 }
+
+/** Opacity of meshes while X-Ray is on. */
+const XRAY_OPACITY = 0.38;
 
 export interface MaterialTextureInfo {
   width: number;
@@ -568,6 +573,7 @@ export class RetroMaterialCache {
     const textureSizeByMaterialId = new Map<string, MaterialTextureInfo>();
     const desiredKind = expectedMaterialKind(input.shadingMode);
     const orientation = input.faceOrientation ? this.getFaceOrientationMaterial() : null;
+    const xray = input.xray === true;
 
     for (const matDef of input.materials) {
       const albedoSlot = this.resolveAlbedoSlot(matDef, input);
@@ -637,15 +643,24 @@ export class RetroMaterialCache {
         // Untextured, opaque, double-sided: faces always read, whatever the Draw canvas holds.
         m.side = THREE.DoubleSide;
         m.alphaTest = 0;
-        m.transparent = false;
+        m.transparent = xray;
+        m.opacity = xray ? XRAY_OPACITY : 1;
+        m.depthWrite = !xray;
         m.vertexColors = false;
         m.map = null;
+        if (m.userData.xray !== xray) {
+          // `transparent` is part of the shader program key (OPAQUE define), so recompile on a change.
+          m.userData.xray = xray;
+          m.needsUpdate = true;
+        }
         materialById.set(matDef.id, m);
         continue;
       }
       m.side = side;
       m.alphaTest = alphaTest;
-      m.transparent = false;
+      m.transparent = xray;
+      m.opacity = xray ? XRAY_OPACITY : 1;
+      m.depthWrite = !xray;
       m.vertexColors = true;
       m.map = albedoSlot.texture;
 

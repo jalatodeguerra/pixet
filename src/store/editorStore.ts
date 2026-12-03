@@ -335,6 +335,14 @@ export interface Studio3DState {
   shadingMode: ShadingMode;
   wireframeOverlay: boolean;
   cullBackfacesInView: boolean;
+  /** X-Ray (Alt+Z): semi-transparent meshes; Edit Mode picking and box / circle select reach back-side elements. */
+  xray: boolean;
+  /** Solid shading cavity / ridge highlights on convex and concave edges. */
+  cavity: boolean;
+  /** Local View (/): ids of the objects isolated in the viewport, or null. View-only, never saved or undone. */
+  localViewNodeIds: string[] | null;
+  /** Bumped by every camera preset so re-picking the same view re-applies it after orbiting. */
+  cameraPresetSerial: number;
   uvDrawerOpen: boolean;
   mode: Studio3DMode;
   gridMode: Scene3DGridMode;
@@ -456,6 +464,10 @@ const DEFAULT_STUDIO3D_STATE: Studio3DState = {
   shadingMode: "solid",
   wireframeOverlay: false,
   cullBackfacesInView: false,
+  xray: false,
+  cavity: true,
+  localViewNodeIds: null,
+  cameraPresetSerial: 0,
   uvDrawerOpen: false,
   mode: "extruded",
   gridMode: "perspective",
