@@ -102,7 +102,7 @@ export function startBoxSelect(): void {
 }
 
 export const MODEL_OPERATORS: ModelOperator[] = [
-  { id: "extrude", title: "Extrude Faces", category: "Edit Mode", shortcut: "E", keywords: ["pull"], run: () => startModelModal("extrude") },
+  { id: "extrude", title: "Extrude", category: "Edit Mode", shortcut: "E", keywords: ["pull", "vertices", "edges", "faces"], run: () => startModelModal("extrude") },
   { id: "inset", title: "Inset Faces", category: "Edit Mode", shortcut: "I", run: () => startModelModal("inset") },
   { id: "bevel", title: "Bevel Edges / Vertices", category: "Edit Mode", shortcut: "Ctrl+B", keywords: ["chamfer"], run: () => startModelModal("bevel") },
   { id: "loopCut", title: "Loop Cut", category: "Edit Mode", shortcut: "Ctrl+R", keywords: ["edge ring", "cut", "knife"], run: () => startModelModal("loopcut") },

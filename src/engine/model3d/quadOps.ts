@@ -110,8 +110,10 @@ export function computeMeshStats(mesh: PolyMeshData): MeshStats {
       edges.add(edgeKey(f.verts[i], f.verts[(i + 1) % n]));
     }
   }
+  // Loose (wire) edges and isolated vertices count too, like Blender's statistics.
+  for (const [a, b] of mesh.edges ?? []) edges.add(edgeKey(a, b));
   return {
-    verts: usedVerts.size,
+    verts: Math.max(usedVerts.size, mesh.vertices.length),
     edges: edges.size,
     faces: mesh.faces.length,
     tris: triFaces + quads * 2,

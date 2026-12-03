@@ -114,7 +114,7 @@ function assertValidMesh(
   }
 }
 
-test("M1-A primitives: catalog covers all 11 primitive kinds with valid geometry, winding, and UVs", () => {
+test("M1-A primitives: catalog covers all 12 primitive kinds with valid geometry, winding, and UVs", () => {
   const expectedKinds: PrimitiveKind[] = [
     "cuboid",
     "plane",
@@ -127,6 +127,7 @@ test("M1-A primitives: catalog covers all 11 primitive kinds with valid geometry
     "icosphere",
     "uvSphere",
     "quadSphere",
+    "vertex",
   ];
   assert.deepEqual(
     PRIMITIVE_CATALOG.map((p) => p.kind),

@@ -1241,7 +1241,7 @@ export function Model3DSidebar() {
           <span className="mode-hint">
             {engine.selectionGranularity === "object"
               ? "Object Mode — Tab enters Edit Mode. G / R / S grab, rotate, scale; B box select; Shift+D duplicate; Ctrl+J join; F3 search."
-              : "Edit Mode — 1/2/3 vertex/edge/face · G/R/S transform · E extrude · I inset · Ctrl+B bevel · Ctrl+R interactive loop cut (wheel = cuts) · K knife · G G / Shift+V edge / vertex slide · M merge · F fill · P separate · Shift+D duplicate · H hide (Shift+H unselected, Alt+H reveal) · L / Ctrl+L select linked · Ctrl+Numpad +/- grow/shrink · Ctrl+click path · A all · X delete · Alt+J tris to quads · Alt/Ctrl+Alt+click edge loop / ring (face loop in Face mode) · F3 search (Spin, Subdivide Smooth, Triangulate, Select Quads) · Tab exits."}
+              : "Edit Mode — 1/2/3 vertex/edge/face · G/R/S transform · E extrude (verts / edges / faces; Ctrl+Right-click extrudes to the cursor) · I inset · Ctrl+B bevel · Ctrl+R interactive loop cut (wheel = cuts) · K knife · G G / Shift+V edge / vertex slide · M merge · F fill · P separate · Shift+D duplicate · H hide (Shift+H unselected, Alt+H reveal) · L / Ctrl+L select linked · Ctrl+Numpad +/- grow/shrink · Ctrl+click path · A all · X delete · Alt+J tris to quads · Alt/Ctrl+Alt+click edge loop / ring (face loop in Face mode) · F3 search (Spin, Subdivide Smooth, Triangulate, Select Quads) · Tab exits."}
           </span>
 </PropSection>)}
 {activeTab === "data" && studio3d.subMode === "model" && (

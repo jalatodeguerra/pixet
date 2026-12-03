@@ -75,8 +75,9 @@ function addMesh(
     if (f.verts.some((v) => moving.has(v)) || f.verts.some((v) => !mesh.vertices[v])) continue;
     out.faces.push(f.verts.map(w));
   }
+  for (const [a, b] of mesh.edges ?? []) (used.add(a), used.add(b));
   for (const v of used) if (!moving.has(v) && mesh.vertices[v]) out.vertices.push(w(v));
-  for (const [a, b] of collectUniqueEdges({ vertices: mesh.vertices, faces })) {
+  for (const [a, b] of collectUniqueEdges({ faces, edges: mesh.edges })) {
     if (moving.has(a) || moving.has(b) || !mesh.vertices[a] || !mesh.vertices[b]) continue;
     out.edges.push([w(a), w(b)]);
   }

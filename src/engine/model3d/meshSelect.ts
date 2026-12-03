@@ -1,4 +1,5 @@
 import { edgeKey } from "./boxSelect.ts";
+import { setLooseEdges } from "./looseEdges.ts";
 import { clonePolyFace } from "./Model3DEngine.ts";
 import type { PolyMeshData, SelectionGranularity, Vec3 } from "./types.ts";
 
@@ -45,6 +46,10 @@ function buildVertexAdjacency(mesh: PolyMeshData): Map<number, Set<number>> {
       link(a, b);
       link(b, a);
     }
+  }
+  for (const [a, b] of mesh.edges ?? []) {
+    link(a, b);
+    link(b, a);
   }
   return adj;
 }
@@ -294,6 +299,9 @@ export function selectLinked(
       if (a !== b) edges.set(edgeKey(a, b), canon(a, b));
     }
   }
+  for (const [a, b] of mesh.edges ?? []) {
+    if (seen.has(a) || seen.has(b)) edges.set(edgeKey(a, b), canon(a, b));
+  }
   return { vertices: [...seen].sort((a, b) => a - b), edges: [...edges.values()], faces };
 }
 
@@ -381,6 +389,7 @@ function collectEdges(mesh: PolyMeshData): Edge[] {
       if (a !== b) seen.set(edgeKey(a, b), canon(a, b));
     }
   }
+  for (const [a, b] of mesh.edges ?? []) seen.set(edgeKey(a, b), canon(a, b));
   return [...seen.values()];
 }
 
@@ -437,14 +446,31 @@ export function withoutHiddenFaces(
   if (!hidden) return mesh;
   const set = hidden instanceof Set ? hidden : new Set(hidden);
   if (set.size === 0) return mesh;
-  return { vertices: mesh.vertices, faces: mesh.faces.filter((f) => !set.has(f.id)) };
+  return {
+    vertices: mesh.vertices,
+    faces: mesh.faces.filter((f) => !set.has(f.id)),
+    ...(mesh.edges ? { edges: mesh.edges } : {}),
+  };
 }
 
-/** Vertex indices referenced by at least one face. */
+/** Vertex indices referenced by at least one face or loose edge. */
 export function usedVertexSet(mesh: PolyMeshData): Set<number> {
   const s = new Set<number>();
   for (const f of mesh.faces) for (const v of f.verts) s.add(v);
+  for (const [a, b] of mesh.edges ?? []) (s.add(a), s.add(b));
   return s;
+}
+
+/**
+ * Vertices that are shown / pickable / selectable: those used by a visible face or loose edge,
+ * plus isolated vertices no face or edge (hidden or not) uses, like a Single Vertex object.
+ * `full` is the whole mesh, `vis` the same mesh minus Edit Mode hidden faces.
+ */
+export function visibleVertexSet(full: PolyMeshData, vis: PolyMeshData): Set<number> {
+  const out = usedVertexSet(vis);
+  const all = vis === full ? out : usedVertexSet(full);
+  for (let i = 0; i < full.vertices.length; i++) if (!all.has(i)) out.add(i);
+  return out;
 }
 
 /**
@@ -469,7 +495,18 @@ export function duplicateSelectedGeometry(
     }
     return true;
   });
-  if (targets.length === 0) {
+  const looseTargets = (mesh.edges ?? []).filter(([a, b]) =>
+    granularity === "vertex"
+      ? vertSel.has(a) && vertSel.has(b)
+      : granularity === "edge" && edgeSel.has(edgeKey(a, b))
+  );
+  // Isolated selected vertices (a lone Single Vertex) copy too.
+  const usedVerts = usedVertexSet(mesh);
+  const lonelyTargets =
+    granularity === "vertex"
+      ? sel.vertices.filter((v) => v >= 0 && v < mesh.vertices.length && !usedVerts.has(v))
+      : [];
+  if (targets.length === 0 && looseTargets.length === 0 && lonelyTargets.length === 0) {
     return { mesh, selection: { vertices: [], edges: [], faces: [] }, faceCount: 0 };
   }
   const vertices = mesh.vertices.map((v): Vec3 => [v[0], v[1], v[2]]);
@@ -504,8 +541,28 @@ export function duplicateSelectedGeometry(
       newEdges.set(edgeKey(a, b), canon(a, b));
     }
   }
+  const copyVert = (v: number): number => {
+    let m = vmap.get(v);
+    if (m === undefined) {
+      m = vertices.length;
+      const src = mesh.vertices[v] ?? [0, 0, 0];
+      vertices.push([src[0], src[1], src[2]]);
+      vmap.set(v, m);
+    }
+    return m;
+  };
+  const edges: Array<[number, number]> = (mesh.edges ?? []).map((e): [number, number] => [e[0], e[1]]);
+  for (const [a, b] of looseTargets) {
+    const na = copyVert(a);
+    const nb = copyVert(b);
+    edges.push([na, nb]);
+    newEdges.set(edgeKey(na, nb), canon(na, nb));
+  }
+  for (const v of lonelyTargets) copyVert(v);
+  const outMesh: PolyMeshData = { vertices, faces };
+  setLooseEdges(outMesh, edges);
   return {
-    mesh: { vertices, faces },
+    mesh: outMesh,
     faceCount: targets.length,
     selection: {
       vertices: [...vmap.values()].sort((a, b) => a - b),

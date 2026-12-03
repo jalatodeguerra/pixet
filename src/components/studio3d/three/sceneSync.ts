@@ -105,9 +105,63 @@ function buildCageWireGeometry(
       );
     }
   }
+  // Loose (wire) edges: edges no face uses.
+  for (const [a, b] of mesh.edges ?? []) {
+    const key = a < b ? `${a}_${b}` : `${b}_${a}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const va = mesh.vertices[a];
+    const vb = mesh.vertices[b];
+    if (!va || !vb) continue;
+    pos.push(
+      (va[0] - pivot[0]) / ppu,
+      (va[1] - pivot[1]) / ppu,
+      (va[2] - pivot[2]) / ppu,
+      (vb[0] - pivot[0]) / ppu,
+      (vb[1] - pivot[1]) / ppu,
+      (vb[2] - pivot[2]) / ppu
+    );
+  }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   return geo;
+}
+
+/**
+ * Object Mode stand-in for a mesh with no faces (a Single Vertex object, a wire outline): loose
+ * edges as lines plus one dot per vertex, so the object still shows something. Overlay helpers
+ * only, so picking and exports ignore them.
+ */
+function buildWireOnlyObject(node: ModelNode, ppu: number, selected: boolean, active: boolean): THREE.Group {
+  const group = new THREE.Group();
+  const mesh = node.mesh;
+  if (!mesh || mesh.vertices.length === 0) return group;
+  const color = selected ? (active ? 0x4c8bf5 : 0x7aa7f7) : 0x9aa4b5;
+  const pivot = node.transform.pivot;
+  const lineGeo = buildCageWireGeometry(mesh, pivot, ppu);
+  if (lineGeo.getAttribute("position").count > 0) {
+    const lines = new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({ color, depthTest: true }));
+    lines.userData = { isOverlayHelper: true };
+    lines.renderOrder = 2;
+    group.add(lines);
+  } else {
+    lineGeo.dispose();
+  }
+  const pts: number[] = [];
+  for (const v of mesh.vertices) {
+    pts.push((v[0] - pivot[0]) / ppu, (v[1] - pivot[1]) / ppu, (v[2] - pivot[2]) / ppu);
+  }
+  const ptGeo = new THREE.BufferGeometry();
+  ptGeo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+  const points = new THREE.Points(
+    ptGeo,
+    new THREE.PointsMaterial({ color, size: 6, sizeAttenuation: false, depthTest: true })
+  );
+  points.userData = { isOverlayHelper: true };
+  points.renderOrder = 3;
+  points.frustumCulled = false;
+  group.add(points);
+  return group;
 }
 
 /**
@@ -725,7 +779,7 @@ function createPivotMarker(): THREE.Group {
 
 export function disposeSyncedObjectTree(root: THREE.Object3D): void {
   root.traverse((obj) => {
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments || obj instanceof THREE.Points) {
       obj.geometry?.dispose();
       if (obj.userData?.isOverlayHelper) {
         if (Array.isArray(obj.material)) {
@@ -883,7 +937,10 @@ export function syncModel3DScene(
       if (built) {
         built.geometry.dispose();
       }
-      obj = new THREE.Group();
+      obj =
+        node.kind === "mesh" && node.mesh && node.mesh.faces.length === 0
+          ? buildWireOnlyObject(node, ppu, selectedSet.has(node.id), node.id === engine.activeNodeId)
+          : new THREE.Group();
     }
 
     obj.name = node.name;

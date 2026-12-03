@@ -143,6 +143,9 @@ export function clonePolyMeshData(m: PolyMeshData): PolyMeshData {
   return {
     vertices: m.vertices.map((v): Vec3 => [v[0], v[1], v[2]]),
     faces: m.faces.map(clonePolyFace),
+    ...(m.edges && m.edges.length > 0
+      ? { edges: m.edges.map((e): [number, number] => [e[0], e[1]]) }
+      : {}),
   };
 }
 

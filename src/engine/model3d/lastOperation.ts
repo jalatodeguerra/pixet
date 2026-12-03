@@ -1,8 +1,8 @@
 import { performUndo } from "../document/historyActions.ts";
 import { pixelEngine } from "../document/PixelEngine.ts";
-import { clonePolyMeshData } from "./Model3DEngine.ts";
+import { clonePolyMeshData, DEFAULT_MODEL3D_MATERIAL_ID } from "./Model3DEngine.ts";
 import { applyEdgeRingCut, findEdgeRing, MAX_LOOP_CUTS } from "./loopCut.ts";
-import { bevelEdges, bevelVertices, extrudeFaces, insetFaces } from "./meshOps.ts";
+import { bevelEdges, bevelVertices, extrudeFaces, extrudeVerticesAndEdges, insetFaces, transformMeshVertices } from "./meshOps.ts";
 import { mutateModel3D } from "./model3dActions.ts";
 import { facesFromSelection, trisToQuads, TRIS_TO_QUADS_DEFAULTS } from "./quadOps.ts";
 import type { ElementSelection } from "./meshSelect.ts";
@@ -15,7 +15,7 @@ import type { PolyMeshData, SelectionGranularity, Vec3 } from "./types.ts";
  * operator and re-runs it from the pre-op state with the new numbers.
  */
 
-export type LastOpKind = "extrude" | "inset" | "bevel" | "loopCut" | "spin" | "trisToQuads";
+export type LastOpKind = "extrude" | "extrudeMove" | "inset" | "bevel" | "loopCut" | "spin" | "trisToQuads";
 
 export interface LastOpField {
   key: string;
@@ -33,6 +33,12 @@ export interface LastOpField {
 
 export const LAST_OP_FIELDS: Record<LastOpKind, LastOpField[]> = {
   extrude: [{ key: "distance", label: "Distance", step: 0.25 }],
+  // Vertex / edge extrusion is a free move: its offset in mesh-local pixels.
+  extrudeMove: [
+    { key: "x", label: "Move X", step: 0.25 },
+    { key: "y", label: "Move Y", step: 0.25 },
+    { key: "z", label: "Move Z", step: 0.25 },
+  ],
   inset: [
     { key: "thickness", label: "Thickness", step: 0.25, min: 0 },
     { key: "depth", label: "Depth", step: 0.25 },
@@ -58,6 +64,7 @@ export const LAST_OP_FIELDS: Record<LastOpKind, LastOpField[]> = {
 
 export const LAST_OP_TITLES: Record<LastOpKind, string> = {
   extrude: "Extrude",
+  extrudeMove: "Extrude",
   inset: "Inset",
   bevel: "Bevel",
   loopCut: "Loop Cut",
@@ -73,6 +80,8 @@ export interface LastOpContext {
   pivot?: Vec3;
   /** Edit Mode hidden face ids (excluded when an operator works on the whole mesh). */
   hidden?: ReadonlySet<string>;
+  /** Material for quads stitched along loose edges (vertex / edge extrusion). */
+  materialId?: string;
 }
 
 export const TRIS_TO_QUADS_PARAMS: LastOpParams = {
@@ -133,6 +142,28 @@ export function applyLastOperation(
     const res = extrudeFaces(mesh, sel.faces, params.distance ?? 0);
     if (res.extrudedFaceIds.length === 0) return null;
     return { mesh: res.mesh, granularity: "face", selection: { ...none, faces: res.extrudedFaceIds } };
+  }
+  if (kind === "extrudeMove") {
+    if (granularity !== "vertex" && granularity !== "edge") return null;
+    const res = extrudeVerticesAndEdges(
+      mesh,
+      granularity,
+      sel.vertices,
+      sel.edges,
+      ctx.materialId ?? mesh.faces[0]?.materialId ?? DEFAULT_MODEL3D_MATERIAL_ID
+    );
+    if (res.newVertices.length === 0) return null;
+    const moved = transformMeshVertices(res.mesh, res.newVertices, {
+      translation: [params.x ?? 0, params.y ?? 0, params.z ?? 0],
+    });
+    return {
+      mesh: moved,
+      granularity,
+      selection:
+        granularity === "vertex"
+          ? { ...none, vertices: res.newVertices }
+          : { ...none, edges: res.newEdges },
+    };
   }
   if (kind === "inset") {
     if (sel.faces.length === 0) return null;
@@ -233,7 +264,11 @@ export function rerunLastOperation(params: LastOpParams): boolean {
       op.granularity,
       op.selection,
       merged,
-      { pivot: node.transform.pivot, hidden: new Set(m.hiddenFaces[op.nodeId] ?? []) }
+      {
+        pivot: node.transform.pivot,
+        hidden: new Set(m.hiddenFaces[op.nodeId] ?? []),
+        materialId: node.mesh.faces[0]?.materialId ?? m.materials[0]?.id ?? DEFAULT_MODEL3D_MATERIAL_ID,
+      }
     );
     if (!res) return;
     ok = true;

@@ -50,7 +50,8 @@ function start(kind: ModalRequestKind): void {
  *
  *   Tab           Object <-> Edit Mode          1 / 2 / 3   vertex / edge / face (enters Edit Mode)
  *   G / R / S     modal grab / rotate / scale   B           box select
- *   E / I         extrude / inset faces         Ctrl+B      bevel
+ *   E / I         extrude verts, edges or faces / inset faces   Ctrl+B   bevel
+ *   Ctrl+Right-click  extrude to cursor (vertex / edge select)
  *   Ctrl+R        interactive loop cut          M           merge at center
  *                 (hover an edge, wheel / PageUp/PageDown / digits = cuts, click, slide, click)
  *   G G           edge slide (G again inside a grab)   Shift+V   vertex slide

@@ -25,7 +25,8 @@ export type PrimitiveKind =
   | "pyramid"
   | "icosphere"
   | "uvSphere"
-  | "quadSphere";
+  | "quadSphere"
+  | "vertex";
 
 export type StarterTemplateKind =
   | "chibi16"
@@ -64,6 +65,7 @@ export const PRIMITIVE_CATALOG: ReadonlyArray<{
   { kind: "icosphere", label: "Icosphere", defaultSizePx: [16, 16, 16] },
   { kind: "uvSphere", label: "UV Sphere", defaultSizePx: [16, 16, 16] },
   { kind: "quadSphere", label: "Quad Sphere", defaultSizePx: [16, 16, 16] },
+  { kind: "vertex", label: "Single Vertex", defaultSizePx: [16, 16, 16] },
 ];
 
 export const STARTER_TEMPLATE_CATALOG: ReadonlyArray<{
@@ -760,6 +762,10 @@ export function createPrimitiveNode(
       break;
     case "quadSphere":
       mesh = buildQuadSphereMesh(sx, sy, sz, Math.max(1, Math.round(segments / 4)), materialId);
+      break;
+    case "vertex":
+      // One vertex, no faces: Edit Mode extrusion (E) grows edges and faces from it.
+      mesh = { vertices: [[0, 0, 0]], faces: [] };
       break;
   }
 
