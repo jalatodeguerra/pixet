@@ -2705,7 +2705,11 @@ export function ThreeViewport() {
             width: circleBrush.r * 2,
             height: circleBrush.r * 2,
           }}
-        />
+        >
+          <svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+            <circle cx="50" cy="50" r="49.5" vectorEffect="non-scaling-stroke" />
+          </svg>
+        </div>
       )}
       {boxRect && (
         <div

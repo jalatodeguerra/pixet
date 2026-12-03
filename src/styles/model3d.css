@@ -633,13 +633,20 @@
 
 .m3d-circle-brush {
   position: absolute;
-  box-sizing: border-box;
-  /* The brush is a circle by nature; it is an indicator, not UI chrome. */
-  border: 1px solid var(--text-primary);
-  border-radius: 50%;
-  background: var(--accent-soft);
   pointer-events: none;
   z-index: 5;
+}
+
+/* The brush is a circle by nature: drawn as SVG so UI chrome keeps 0px radii. */
+.m3d-circle-brush svg {
+  display: block;
+  overflow: visible;
+}
+
+.m3d-circle-brush circle {
+  fill: var(--accent-soft);
+  stroke: var(--text-primary);
+  stroke-width: 1px;
 }
 
 .m3d-vh-chip-local {
