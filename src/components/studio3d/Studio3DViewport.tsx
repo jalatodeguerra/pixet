@@ -20,6 +20,7 @@ import {
   renderStudio3DPreviewBuffer,
   resolveStudio3DPivot,
 } from "./studio3dActions";
+import { importDroppedFiles } from "./importModelActions";
 import { ThreeViewport } from "./three/ThreeViewport";
 import { UVEditorDrawer } from "./UVEditorDrawer";
 
@@ -657,7 +658,18 @@ export function Studio3DViewport() {
 
   if (studio3d.workspaceKind === "lowpoly3d") {
     return (
-      <div className="m3d-lowpoly-workspace">
+      <div
+        className="m3d-lowpoly-workspace"
+        onDragOver={(e) => {
+          if (Array.from(e.dataTransfer.types).includes("Files")) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+          }
+        }}
+        onDrop={(e) => {
+          if (importDroppedFiles(e.dataTransfer.files)) e.preventDefault();
+        }}
+      >
         <ThreeViewport />
         <UVEditorDrawer />
       </div>
