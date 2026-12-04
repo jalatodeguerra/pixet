@@ -72,6 +72,7 @@ import {
   smartUvProjectAction,
   snapUvsToPixelsAction,
 } from "./uvActions";
+import { pickAndImportModel } from "./importModelActions";
 import { openViewportPopupAtMouse } from "./viewportPopups";
 
 /**
@@ -369,6 +370,7 @@ export const MODEL_OPERATORS: ModelOperator[] = [
   { id: "edgeMode", title: "Edge Select Mode", category: "Edit Mode", shortcut: "2", run: () => setEditGranularity("edge") },
   { id: "faceMode", title: "Face Select Mode", category: "Edit Mode", shortcut: "3", run: () => setEditGranularity("face") },
   { id: "deleteObjects", title: "Delete Objects", category: "Object Mode", shortcut: "X", keywords: ["remove"], run: deleteSelectedObjects },
+  { id: "importModel", title: "Import 3D Model…", category: "Model", shortcut: "", keywords: ["glb", "gltf", "obj", "blender", "open", "file", "load", "mesh"], run: pickAndImportModel },
   { id: "addMenu", title: "Add…", category: "Model", shortcut: "Shift+A", keywords: ["primitive", "mesh", "cube", "cuboid", "sphere", "cylinder", "plane", "vertex", "sprite", "group", "template"], run: openAddMenu },
   { id: "shadingMenu", title: "Shading…", category: "Model", shortcut: "Z", keywords: ["solid", "unlit", "flat", "ps1", "pbr", "wire", "wireframe"], run: openShadingMenu },
   { id: "joinObjects", title: "Join Objects", category: "Object Mode", shortcut: "Ctrl+J", keywords: ["merge", "combine"], run: joinSelectedObjects },

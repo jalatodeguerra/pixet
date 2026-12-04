@@ -115,6 +115,8 @@ import {
 import { OutlinerSplitter } from "./OutlinerSplitter";
 import { ColorPalettePanel } from "../draw/ColorPalettePanel";
 import { downloadExportedModelAction, type ExportScalePreset } from "./three/modelExporter";
+import { getImportPrefs, pickAndImportModel, setImportPrefs } from "./importModelActions";
+import type { ImportScalePreset } from "../../engine/model3d/modelImport";
 import {
   bakeModel3DToCurrentFrameAction,
   bakeModel3DToTilesetAction,
@@ -305,6 +307,11 @@ export function Model3DSidebar() {
   const [exportScale, setExportScale] = useState<ExportScalePreset>("16px_1m");
   const [includeGodotColliders, setIncludeGodotColliders] = useState(true);
   const [triangulateObj, setTriangulateObj] = useState(false);
+  const [importPrefs, setImportPrefsState] = useState(getImportPrefs);
+  const patchImportPrefs = (patch: Partial<ReturnType<typeof getImportPrefs>>): void => {
+    setImportPrefs(patch);
+    setImportPrefsState(getImportPrefs());
+  };
 
   const [bakePass, setBakePass] = useState<Model3DBakePass>("lit");
   const [bakeProjection, setBakeProjection] =
@@ -2749,6 +2756,55 @@ export function Model3DSidebar() {
 </PropSection></>)}
 
 {activeTab === "output" && (<>
+<PropSection id="bake-import" title="Import 3D Model">
+          <label className="m3d-field-label">
+            <span>Scale Preset</span>
+            <select
+              className="m3d-select"
+              value={importPrefs.scalePreset}
+              onChange={(e) => patchImportPrefs({ scalePreset: e.target.value as ImportScalePreset })}
+            >
+              <option value="16px_1m">16 px = 1m (Godot / Unity)</option>
+              <option value="1px_1m">1 px = 1m</option>
+              <option value="custom">Custom (m per px)</option>
+            </select>
+          </label>
+          {importPrefs.scalePreset === "custom" && (
+            <label className="m3d-field-label">
+              <span>Meters per pixel</span>
+              <input
+                type="number"
+                className="m3d-input"
+                min={0.0001}
+                step={0.005}
+                value={importPrefs.metersPerPixel}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v > 0) patchImportPrefs({ metersPerPixel: v });
+                }}
+              />
+            </label>
+          )}
+          <label className="m3d-checkbox-row">
+            <input
+              type="checkbox"
+              checked={importPrefs.recombineQuads}
+              onChange={(e) => patchImportPrefs({ recombineQuads: e.target.checked })}
+            />
+            <span>Join triangles into quads</span>
+          </label>
+          <button
+            type="button"
+            className="m3d-btn m3d-btn-primary"
+            style={{ justifyContent: "center" }}
+            data-testid="m3d-import-button"
+            title="Import .glb / .gltf / .obj (pick a .gltf with its .bin and textures, or an .obj with its .mtl and textures, together)"
+            onClick={pickAndImportModel}
+          >
+            <Download size={11} style={{ transform: "rotate(180deg)" }} />
+            <span>Import .GLB / .GLTF / .OBJ…</span>
+          </button>
+</PropSection>
 <PropSection id="bake-export" title="3D Game Export">
           <label className="m3d-field-label">
             <span>Scale Preset</span>

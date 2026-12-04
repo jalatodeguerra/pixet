@@ -17,6 +17,7 @@ import {
   addStarterTemplate,
   isOperatorAvailable,
 } from "./modelOperators";
+import { pickAndImportModel } from "./importModelActions";
 import { addSpriteFromDraw } from "./spriteObjects";
 import { useViewportPopup, type ViewportPopupKind } from "./viewportPopups";
 
@@ -186,6 +187,8 @@ function AddMenuBody({ close }: { close: () => void }) {
       <Sep />
       <Item label="Sprite from Draw" onClick={run(() => addSpriteFromDraw())} />
       <Item label="Group" onClick={run(addGroupObject)} />
+      <Sep />
+      <Item label="Import 3D Model…" hint=".glb .gltf .obj" testId="m3d-add-import" onClick={run(pickAndImportModel)} />
       <Sep />
       <Header label="Templates" />
       {STARTER_TEMPLATE_CATALOG.map((t) => (

@@ -261,6 +261,13 @@ export function TopBar() {
           void importAsepriteAction();
         },
       },
+      {
+        label: "Import 3D Model...",
+        action: () => {
+          setOpenMenu(null);
+          void import("./studio3d/importModelActions").then((m) => m.pickAndImportModel());
+        },
+      },
       { label: "Save", shortcut: "Ctrl+S", action: () => { setOpenMenu(null); void saveProjectAction(false); } },
       { label: "Save As...", shortcut: "Ctrl+Shift+S", action: () => { setOpenMenu(null); void saveProjectAction(true); } },
       { label: "Export Spritesheet...", shortcut: "Ctrl+E", action: () => { setOpenMenu(null); setExportModalOpen(true, "sheet"); } },
